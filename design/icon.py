@@ -26,17 +26,23 @@ def rounded(points, r):
     return d + " Z"
 
 
+# Las puntas sobresalen a los lados: con un marco cuadrado, el conjunto se vería aplastado.
+SIDE, EDGE = 74, 31  # Centro del trazo derecho y del trazo de arriba.
+
+
 def arrow(flip):
     """Medio marco con su punta; el otro medio es el mismo girado 180°."""
     p = (lambda x, y: (108 - x, 108 - y)) if flip else (lambda x, y: (x, y))
     c = lambda x, y: "{:g},{:g}".format(*p(x, y))
+    left, right, corner = 108 - SIDE, SIDE, EDGE + 11
     line = (
-        f"M{c(30.5, 45)} L{c(30.5, 44)} A13.5,13.5 0 0 1 {c(44, 30.5)} L{c(64, 30.5)} "
-        f"A13.5,13.5 0 0 1 {c(77.5, 44)} L{c(77.5, 48)} A2.5,2.5 0 0 1 {c(72.5, 48)} L{c(72.5, 44)} "
-        f"A8.5,8.5 0 0 0 {c(64, 35.5)} L{c(44, 35.5)} A8.5,8.5 0 0 0 {c(35.5, 44)} L{c(35.5, 45)} "
-        f"A2.5,2.5 0 0 1 {c(30.5, 45)} Z "
+        f"M{c(left - 2.5, 45)} L{c(left - 2.5, corner)} A13.5,13.5 0 0 1 {c(left + 11, EDGE - 2.5)} "
+        f"L{c(right - 11, EDGE - 2.5)} A13.5,13.5 0 0 1 {c(right + 2.5, corner)} "
+        f"L{c(right + 2.5, 48)} A2.5,2.5 0 0 1 {c(right - 2.5, 48)} L{c(right - 2.5, corner)} "
+        f"A8.5,8.5 0 0 0 {c(right - 11, EDGE + 2.5)} L{c(left + 11, EDGE + 2.5)} "
+        f"A8.5,8.5 0 0 0 {c(left + 2.5, corner)} L{c(left + 2.5, 45)} A2.5,2.5 0 0 1 {c(left - 2.5, 45)} Z "
     )
-    return line + rounded([p(79.2, 50), p(75, 55.2), p(70.8, 50)], 1.5)
+    return line + rounded([p(right + 4.2, 50), p(right, 55.2), p(right - 4.2, 50)], 1.5)
 
 
 TOP, BOTTOM = arrow(False), arrow(True)
@@ -161,5 +167,6 @@ def android():
     vector("ic_notification", "La misma forma, recortada para la barra de estado.", cropped, 24, 56)
 
 
-ios()
-android()
+if __name__ == "__main__":
+    ios()
+    android()
