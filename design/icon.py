@@ -26,8 +26,8 @@ def rounded(points, r):
     return d + " Z"
 
 
-# Las puntas sobresalen a los lados: el marco va un 4 % más alto que ancho para que el conjunto se vea cuadrado.
-SIDE, EDGE = 74.75, 32.25  # Centro del trazo derecho y del trazo de arriba.
+# Las puntas sobresalen a los lados: el marco va un 2 % más alto que ancho para que no se vea aplastado.
+SIDE, EDGE = 75, 32.5  # Centro del trazo derecho y del trazo de arriba.
 
 
 def arrow(flip):
