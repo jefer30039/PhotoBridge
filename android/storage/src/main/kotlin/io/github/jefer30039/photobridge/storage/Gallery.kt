@@ -1,0 +1,74 @@
+package io.github.jefer30039.photobridge.storage
+
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
+import java.io.File
+import java.io.IOException
+
+/** Crea archivos en `Pictures/iPhone`. Nadie más los ve hasta [publish]. */
+internal class Gallery(private val resolver: ContentResolver) {
+    /** @param uniqueTag se añade al nombre si MediaStore no encuentra uno libre. */
+    fun insert(filename: String, createdAtMillis: Long?, uniqueTag: String): Uri {
+        val mime = mimeTypeOf(filename)
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val (collection, folder) = when {
+            mime.startsWith("image/") -> MediaStore.Images.Media.getContentUri(volume) to Environment.DIRECTORY_PICTURES
+            mime.startsWith("video/") -> MediaStore.Video.Media.getContentUri(volume) to Environment.DIRECTORY_PICTURES
+            else -> MediaStore.Downloads.getContentUri(volume) to Environment.DIRECTORY_DOWNLOADS
+        }
+        fun values(name: String) = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$ALBUM")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            createdAtMillis?.let { put(MediaStore.MediaColumns.DATE_TAKEN, it) }
+        }
+        // MediaStore ya agrega «(1)», «(2)»… a los nombres repetidos, pero se rinde tras unos 30.
+        val inserted = runCatching { resolver.insert(collection, values(filename)) }.getOrNull()
+            ?: resolver.insert(collection, values(tagged(filename, uniqueTag)))
+        return inserted ?: throw IOException("MediaStore no aceptó $filename")
+    }
+
+    fun publish(uri: Uri, createdAtMillis: Long?) {
+        createdAtMillis?.let { setFileDate(uri, it) }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.IS_PENDING, 0)
+            createdAtMillis?.let { put(MediaStore.MediaColumns.DATE_TAKEN, it) }
+        }
+        if (resolver.update(uri, values, null, null) == 0) throw IOException("no se pudo publicar $uri")
+    }
+
+    fun delete(uri: Uri) {
+        resolver.delete(uri, null, null)
+    }
+
+    fun name(uri: Uri): String? = column(uri, MediaStore.MediaColumns.DISPLAY_NAME)
+    fun dateTaken(uri: Uri): Long? = column(uri, MediaStore.MediaColumns.DATE_TAKEN)?.toLongOrNull()
+
+    /**
+     * Al publicar, Android recalcula `DATE_TAKEN` con los metadatos del archivo. Las capturas de
+     * pantalla y los videos sin fecha usan la del archivo, así que también se fija esa.
+     */
+    private fun setFileDate(uri: Uri, millis: Long) {
+        val path = column(uri, MediaStore.MediaColumns.DATA) ?: return
+        if (!File(path).setLastModified(millis)) Log.w("PhotoBridge", "sin fecha de archivo: $path")
+    }
+
+    private fun column(uri: Uri, name: String): String? =
+        resolver.query(uri, arrayOf(name), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+
+    private fun tagged(filename: String, tag: String): String {
+        val dot = filename.lastIndexOf('.')
+        return if (dot < 0) "${filename}_$tag" else "${filename.substring(0, dot)}_$tag${filename.substring(dot)}"
+    }
+
+    private companion object {
+        const val ALBUM = "iPhone"
+    }
+}

@@ -14,7 +14,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "PhotoBridge"
-include(":server", ":devserver")
+include(":server", ":devserver", ":motionphoto")
 
 // El CI de iOS solo necesita el servidor de pruebas y no tiene el SDK de Android.
 if (System.getenv("PB_SERVER_ONLY") == null) {

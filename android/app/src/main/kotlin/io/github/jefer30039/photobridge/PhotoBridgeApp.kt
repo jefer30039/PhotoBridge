@@ -8,16 +8,20 @@ import android.os.Build
 import androidx.core.content.edit
 import io.github.jefer30039.photobridge.server.Pairing
 import io.github.jefer30039.photobridge.server.TokenStore
+import io.github.jefer30039.photobridge.storage.LivePhotoJoiner
 import io.github.jefer30039.photobridge.storage.MediaStoreFileStore
 import io.github.jefer30039.photobridge.storage.ReceivedDatabase
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class PhotoBridgeApp : Application() {
     private val preferences by lazy { getSharedPreferences("photobridge", Context.MODE_PRIVATE) }
 
     val received by lazy { ReceivedDatabase.open(this).received() }
-    val store by lazy { MediaStoreFileStore(this, received) }
+    private val livePhotos by lazy { LivePhotoJoiner(this, received, CoroutineScope(SupervisorJob())) }
+    val store by lazy { MediaStoreFileStore(this, received, livePhotos::onReceived) }
     val pairing by lazy { Pairing(PreferencesTokenStore(preferences)) }
 
     val serverId: String by lazy {

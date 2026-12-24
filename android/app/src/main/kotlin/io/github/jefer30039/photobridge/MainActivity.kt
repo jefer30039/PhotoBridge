@@ -88,6 +88,8 @@ private fun HomeScreen(app: PhotoBridgeApp) {
     val state by app.serverState.collectAsStateWithLifecycle()
     val code by app.pairing.code.collectAsStateWithLifecycle()
     val count by app.received.observeCount().collectAsStateWithLifecycle(0)
+    val joined by app.received.observeJoined().collectAsStateWithLifecycle(0)
+    val joinProblem by app.received.observeJoinProblem().collectAsStateWithLifecycle(null)
     val latest by app.received.observeLatest(200).collectAsStateWithLifecycle(emptyList())
 
     // Sin el permiso el servidor funciona igual; solo no se ve la notificación.
@@ -122,6 +124,12 @@ private fun HomeScreen(app: PhotoBridgeApp) {
                     Modifier.padding(top = 16.dp),
                     style = MaterialTheme.typography.titleMedium,
                 )
+                if (joined > 0) {
+                    Text(if (joined == 1) "1 Live Photo unida" else "$joined Live Photos unidas")
+                }
+                joinProblem?.let {
+                    Text("Live Photo sin unir: $it", color = MaterialTheme.colorScheme.error)
+                }
             }
             items(latest, key = ReceivedFile::key) { ReceivedRow(it) }
         }

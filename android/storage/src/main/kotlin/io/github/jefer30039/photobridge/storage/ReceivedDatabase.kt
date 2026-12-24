@@ -1,6 +1,7 @@
 package io.github.jefer30039.photobridge.storage
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -26,6 +27,15 @@ data class ReceivedFile(
     val receivedAt: Long,
 )
 
+/** Una Live Photo de la que ya se intentó hacer un solo archivo. */
+@Entity(tableName = "live_photos")
+data class LivePhoto(
+    @PrimaryKey val asset: String,
+    /** `null` si no se pudo unir. */
+    val uri: String?,
+    val problem: String?,
+)
+
 @Dao
 interface ReceivedDao {
     @Query("SELECT sha256 FROM received WHERE `key` = :key")
@@ -45,9 +55,28 @@ interface ReceivedDao {
 
     @Upsert
     suspend fun save(file: ReceivedFile)
+
+    @Query("SELECT * FROM received WHERE `key` LIKE :prefix || '%'")
+    suspend fun filesOf(prefix: String): List<ReceivedFile>
+
+    @Query("SELECT * FROM live_photos WHERE asset = :asset")
+    suspend fun livePhoto(asset: String): LivePhoto?
+
+    @Query("SELECT COUNT(*) FROM live_photos WHERE uri IS NOT NULL")
+    fun observeJoined(): Flow<Int>
+
+    @Query("SELECT problem FROM live_photos WHERE problem IS NOT NULL ORDER BY rowid DESC LIMIT 1")
+    fun observeJoinProblem(): Flow<String?>
+
+    @Upsert
+    suspend fun save(photo: LivePhoto)
 }
 
-@Database(entities = [ReceivedFile::class], version = 1)
+@Database(
+    entities = [ReceivedFile::class, LivePhoto::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class ReceivedDatabase : RoomDatabase() {
     abstract fun received(): ReceivedDao
 

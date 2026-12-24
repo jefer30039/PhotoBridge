@@ -4,6 +4,7 @@ Copia las fotos y videos originales del iPhone a una tablet Android por el Wi-Fi
 
 - `ios/`: la app del iPhone (Swift 6, iOS 26). La lógica está en el paquete `PhotoBridgeCore`.
 - `android/`: la app de la tablet (Kotlin, Android 10+). `:server` es el protocolo, `:storage` guarda en `Pictures/iPhone` y `:app` es la pantalla y el servicio.
+- `android/motionphoto`: une la foto y el video de una Live Photo en una Motion Photo de Google, sin recodificar.
 - `android/devserver`: el mismo servidor, pero para la PC. Guarda en una carpeta y sirve para probar sin tablet.
 
 ## Uso
