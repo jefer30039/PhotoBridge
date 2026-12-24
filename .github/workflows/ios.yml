@@ -49,33 +49,56 @@ jobs:
           xcodebuild test -project PhotoBridge.xcodeproj -scheme PhotoBridge -parallel-testing-enabled NO \
             -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
 
+  # Es Java: se compila en Linux, que es más rápido y no le quita recursos al simulador.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: android
+    env: { PB_SERVER_ONLY: "1" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - run: ./gradlew --no-daemon :server:test :devserver:installDist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: devserver
+          path: android/devserver/build/install/devserver
+          if-no-files-found: error
+          retention-days: 7
+
   e2e:
+    needs: server
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21" }
-      - name: Compilar la app y el servidor, y encender el simulador
-        env: { PB_SERVER_ONLY: "1" }
+      - uses: actions/download-artifact@v8
+        with: { name: devserver, path: devserver }
+      - name: Compilar la app
         run: |
+          chmod +x devserver/bin/devserver # Los artefactos pierden el permiso de ejecución.
           (cd ios && { command -v xcodegen || brew install xcodegen; } && xcodegen generate)
           # Un iPhone normal: el plegable tiene dos pantallas y simctl no sabe cuál capturar.
           udid=$(xcrun simctl list devices available --json \
             | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+( Pro)?$"))] | last | .udid')
           [ "$udid" != null ] || { xcrun simctl list devices available; exit 1; }
           echo "UDID=$udid" >> "$GITHUB_ENV"
-          (cd android && ./gradlew --no-daemon -q :server:test :devserver:installDist) & server=$!
           xcodebuild build -quiet -project ios/PhotoBridge.xcodeproj -scheme PhotoBridge \
             -configuration Debug -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO & app=$!
-          xcrun simctl bootstatus "$udid" -b & boot=$!
-          wait $server; wait $app; wait $boot
+            -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
+      - name: Encender el simulador
+        timeout-minutes: 6
+        run: xcrun simctl bootstatus "$UDID" -b > /dev/null
       - name: Sincronización completa en el simulador
         timeout-minutes: 15
         run: |
           ios/e2e.sh "$UDID" ios/build/Build/Products/Debug-iphonesimulator/PhotoBridge.app \
-            android/devserver/build/install/devserver/bin/devserver "$RUNNER_TEMP/e2e"
+            devserver/bin/devserver "$RUNNER_TEMP/e2e"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
