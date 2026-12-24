@@ -16,6 +16,7 @@ import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.text.format.DateFormat
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -31,11 +32,14 @@ import io.github.jefer30039.photobridge.server.SERVICE_TYPE
 import io.ktor.server.engine.EmbeddedServer
 import java.net.BindException
 import java.net.Inet4Address
+import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,6 +50,7 @@ class ServerService : LifecycleService() {
 
     private lateinit var wakeLock: PowerManager.WakeLock
     private lateinit var wifiLock: WifiManager.WifiLock
+    private lateinit var summaryLock: PowerManager.WakeLock
 
     private var starting: Job? = null
     private var engine: EmbeddedServer<*, *>? = null
@@ -71,17 +76,41 @@ class ServerService : LifecycleService() {
 
     /** No corta un envío a mitad: espera un par de minutos sin recibir nada. */
     private suspend fun stopWhenQuiet() {
-        do {
-            delay(QUIET_MILLIS)
-            val idle = SystemClock.elapsedRealtime() - lastUpload
-        } while (activeUploads.get() > 0 || idle < QUIET_MILLIS)
+        waitUntilQuiet()
         if (automatic) stopSelf()
+    }
+
+    private suspend fun waitUntilQuiet() {
+        var wait = QUIET_MILLIS
+        while (wait > 0) {
+            delay(wait)
+            val idle = SystemClock.elapsedRealtime() - lastUpload
+            wait = if (activeUploads.get() > 0) QUIET_MILLIS else QUIET_MILLIS - idle
+        }
+    }
+
+    /** El iPhone no avisa de que terminó: se da por terminado cuando deja de enviar. */
+    private suspend fun summarizeWhenQuiet(): Nothing = app.arrivals.current.collectLatest { arrival ->
+        if (arrival == null) return@collectLatest
+        // Con la pantalla apagada la tablet se dormiría y el aviso saldría al encenderla.
+        summaryLock.acquire(2 * QUIET_MILLIS)
+        waitUntilQuiet()
+        notifySummary(app)
+        if (summaryLock.isHeld) summaryLock.release()
+    }
+
+    private suspend fun showProgress() = app.arrivals.current.drop(1).collect {
+        updateNotification()
+        delay(1_000) // Android descarta las notificaciones que cambian demasiado rápido.
     }
 
     override fun onCreate() {
         super.onCreate()
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhotoBridge:upload")
+        summaryLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhotoBridge:summary")
+            .apply { setReferenceCounted(false) }
         @Suppress("DEPRECATION") // LOW_LATENCY solo actúa con la pantalla encendida.
         wifiLock = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PhotoBridge:upload")
@@ -91,6 +120,8 @@ class ServerService : LifecycleService() {
             IntentFilter(Intent.ACTION_POWER_DISCONNECTED).apply { addAction(Intent.ACTION_POWER_CONNECTED) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        lifecycleScope.launch { showProgress() }
+        lifecycleScope.launch { summarizeWhenQuiet() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -167,7 +198,7 @@ class ServerService : LifecycleService() {
         if (ip == address) return
         address = ip
         app.serverState.value = ServerState.On(ip)
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+        updateNotification()
         unadvertise()
         if (ip != null) advertise(ip)
     }
@@ -218,21 +249,36 @@ class ServerService : LifecycleService() {
         unregisterReceiver(unplugged)
         runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
         unadvertise()
-        engine?.let { running -> Thread { running.stop(500, 2_000) }.start() }
+        if (summaryLock.isHeld) summaryLock.release()
+        val app = app
+        engine?.let { running ->
+            Thread {
+                running.stop(500, 2_000)
+                notifySummary(app) // Al final, por si terminaba de llegar un archivo.
+            }.start()
+        }
         if (app.serverState.value is ServerState.On) app.serverState.value = ServerState.Off
         super.onDestroy()
     }
 
+    private fun updateNotification() =
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+
     private fun notification() = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle("Listo para recibir fotos")
-        .setContentText(address?.let { "$it:$DEFAULT_PORT" } ?: "Sin conexión a la red local")
+        .apply {
+            val arrival = app.arrivals.current.value
+            if (arrival != null) {
+                setContentTitle("Recibiendo fotos")
+                setContentText("${arrival.count} hasta ahora")
+            } else {
+                setContentTitle("Listo para recibir fotos")
+                setContentText(address?.let { "$it:$DEFAULT_PORT" } ?: "Sin conexión a la red local")
+            }
+        }
         .setOngoing(true)
-        .setContentIntent(
-            PendingIntent.getActivity(
-                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-            ),
-        )
+        .setOnlyAlertOnce(true)
+        .setContentIntent(openApp(this))
         .addAction(
             0, "Apagar",
             PendingIntent.getService(this, 1, stopIntent(this), PendingIntent.FLAG_IMMUTABLE),
@@ -247,11 +293,37 @@ class ServerService : LifecycleService() {
     companion object {
         private const val TAG = "PhotoBridge"
         private const val CHANNEL_ID = "server"
+        private const val SUMMARY_CHANNEL_ID = "summary"
+        private const val SUMMARY_TAG = "summary"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
         private const val EXTRA_AUTOMATIC = "automatic"
         private const val QUIET_MILLIS = 2 * 60 * 1000L
         private const val MAX_UPLOAD_MILLIS = 60 * 60 * 1000L
+
+        private fun openApp(context: Context) = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        /** Deja un aviso por sincronización, solo si llegó algo nuevo. */
+        private fun notifySummary(app: PhotoBridgeApp) {
+            val arrival = app.arrivals.finish() ?: return
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(SUMMARY_CHANNEL_ID, "Fotos recibidas", NotificationManager.IMPORTANCE_LOW),
+            )
+            val title = if (arrival.count == 1) "Llegó 1 foto o video" else "Llegaron ${arrival.count} fotos y videos"
+            val time = DateFormat.getTimeFormat(app).format(Date(arrival.lastAt))
+            val summary = NotificationCompat.Builder(app, SUMMARY_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText("Terminó a las $time")
+                .setWhen(arrival.lastAt)
+                .setAutoCancel(true)
+                .setContentIntent(openApp(app))
+                .build()
+            manager.notify(SUMMARY_TAG, (arrival.startedAt / 1000).toInt(), summary)
+        }
 
         private fun stopIntent(context: Context) =
             Intent(context, ServerService::class.java).setAction(ACTION_STOP)

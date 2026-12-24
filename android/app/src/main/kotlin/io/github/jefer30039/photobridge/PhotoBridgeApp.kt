@@ -21,7 +21,13 @@ class PhotoBridgeApp : Application() {
 
     val received by lazy { ReceivedDatabase.open(this).received() }
     val livePhotos by lazy { LivePhotoJoiner(this, received, CoroutineScope(SupervisorJob())) }
-    val store by lazy { MediaStoreFileStore(this, received, livePhotos::onReceived) }
+    val arrivals = Arrivals()
+    val store by lazy {
+        MediaStoreFileStore(this, received) { file ->
+            arrivals.add(file.key, file.receivedAt)
+            livePhotos.onReceived(file)
+        }
+    }
     val pairing by lazy { Pairing(PreferencesTokenStore(preferences)) }
 
     val serverId: String by lazy {

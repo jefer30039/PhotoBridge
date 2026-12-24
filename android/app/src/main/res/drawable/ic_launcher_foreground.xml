@@ -1,0 +1,11 @@
+<!-- Una misma foto repartida entre el teléfono y la tablet. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group>
+        <clip-path android:pathData="M30,42 H39 A4,4 0 0 1 43,46 V71 A4,4 0 0 1 39,75 H30 A4,4 0 0 1 26,71 V46 A4,4 0 0 1 30,42 Z M52,33 H77 A5,5 0 0 1 82,38 V70 A5,5 0 0 1 77,75 H52 A5,5 0 0 1 47,70 V38 A5,5 0 0 1 52,33 Z" />
+        <path android:fillColor="#2F6FDE" android:pathData="M20,28 H90 V80 H20 Z" />
+        <path android:fillColor="#FFD25E" android:pathData="M64.5,45 A5.5,5.5 0 1 1 75.5,45 A5.5,5.5 0 1 1 64.5,45 Z" />
+        <path android:fillColor="#14305F" android:pathData="M18,80 L42,52 L55,66 L64,56 L90,80 Z" />
+    </group>
+</vector>
