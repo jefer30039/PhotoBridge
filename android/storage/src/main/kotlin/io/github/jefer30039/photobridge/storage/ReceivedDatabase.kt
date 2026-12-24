@@ -2,6 +2,7 @@ package io.github.jefer30039.photobridge.storage
 
 import android.content.Context
 import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -34,6 +35,8 @@ data class LivePhoto(
     /** `null` si no se pudo unir. */
     val uri: String?,
     val problem: String?,
+    /** Ya está unida y los archivos sueltos se quitaron. */
+    @ColumnInfo(defaultValue = "0") val finished: Boolean = false,
 )
 
 @Dao
@@ -59,6 +62,17 @@ interface ReceivedDao {
     @Query("SELECT * FROM received WHERE `key` LIKE :prefix || '%'")
     suspend fun filesOf(prefix: String): List<ReceivedFile>
 
+    /** Los videos de los assets que tienen además otro archivo: casi siempre, Live Photos. */
+    @Query(
+        "SELECT v.`key` FROM received v WHERE v.`key` LIKE '%.mov' AND EXISTS (SELECT 1 FROM received p " +
+            "WHERE p.`key` != v.`key` AND substr(p.`key`, 1, length(v.`key`) - 4) = substr(v.`key`, 1, length(v.`key`) - 4)) " +
+            "ORDER BY v.receivedAt DESC",
+    )
+    suspend fun pairedKeys(): List<String>
+
+    @Query("SELECT asset FROM live_photos WHERE finished")
+    suspend fun finishedLivePhotos(): List<String>
+
     @Query("SELECT * FROM live_photos WHERE asset = :asset")
     suspend fun livePhoto(asset: String): LivePhoto?
 
@@ -74,8 +88,8 @@ interface ReceivedDao {
 
 @Database(
     entities = [ReceivedFile::class, LivePhoto::class],
-    version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class ReceivedDatabase : RoomDatabase() {
     abstract fun received(): ReceivedDao

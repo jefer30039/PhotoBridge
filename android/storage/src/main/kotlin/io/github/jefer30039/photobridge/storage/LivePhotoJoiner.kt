@@ -1,52 +1,83 @@
 package io.github.jefer30039.photobridge.storage
 
-import android.content.ContentResolver
 import android.content.Context
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.Log
+import androidx.core.net.toUri
 import io.github.jefer30039.photobridge.motionphoto.MotionPhoto
 import java.io.IOException
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import androidx.core.net.toUri
 
 /**
- * Cuando ya llegaron la foto y el video de una Live Photo, crea además un único archivo que Google
- * Fotos reproduce. Los dos originales se conservan.
+ * Cuando ya llegaron la foto y el video de una Live Photo, los sustituye por un único archivo que
+ * Google Fotos reproduce. Los sueltos van a la papelera solo después de comprobar el nuevo.
  */
 class LivePhotoJoiner(context: Context, private val dao: ReceivedDao, private val scope: CoroutineScope) {
-    private val resolver: ContentResolver = context.applicationContext.contentResolver
+    private val resolver = context.applicationContext.contentResolver
     private val gallery = Gallery(resolver)
     private val oneAtATime = Mutex() // Cada una se carga entera en memoria.
 
+    private val _remaining = MutableStateFlow(0)
+    /** Cuántas quedan por unir de las que ya estaban en la tablet. */
+    val remaining: StateFlow<Int> = _remaining.asStateFlow()
+
     fun onReceived(file: ReceivedFile) {
-        // La clave es «asset/archivo», y las dos mitades son del mismo asset.
-        val asset = file.key.substringBeforeLast('/')
-        scope.launch(Dispatchers.IO) { oneAtATime.withLock { join(asset) } }
+        scope.launch(Dispatchers.IO) { oneAtATime.withLock { join(file.asset) } }
+    }
+
+    /** Las recibidas antes, y las que se quedaron a medias si Android cerró la app. */
+    fun joinEarlier() {
+        scope.launch(Dispatchers.IO) {
+            val finished = dao.finishedLivePhotos().toSet()
+            val assets = dao.pairedKeys().map { it.substringBeforeLast('/') }.distinct().filter { it !in finished }
+            assets.forEachIndexed { index, asset ->
+                _remaining.value = assets.size - index
+                oneAtATime.withLock { join(asset) }
+            }
+            _remaining.value = 0
+        }
     }
 
     private suspend fun join(asset: String) {
-        if (dao.livePhoto(asset)?.uri != null) return
+        val known = dao.livePhoto(asset)
+        if (known?.finished == true) return
         val files = dao.filesOf("$asset/")
         val video = files.firstOrNull { it.extension == "mov" } ?: return
         val photo = files.firstOrNull { it.extension in STILLS && it.baseName == video.baseName } ?: return
-        val result = try {
-            LivePhoto(asset, uri = create(photo, video).toString(), problem = null)
+        val hasPhoto = gallery.exists(photo.uri.toUri())
+        val hasVideo = gallery.exists(video.uri.toUri())
+
+        var joined = known?.uri?.toUri()?.takeIf(gallery::exists)
+        // Si alguien ya borró una de las dos en la galería, no hay nada que unir.
+        if (joined == null && !(hasPhoto && hasVideo)) return
+        try {
+            if (joined == null) {
+                joined = create(photo, video, read(video))
+                dao.save(LivePhoto(asset, joined.toString(), problem = null)) // Antes de tocar los originales.
+            } else {
+                check(joined, if (hasVideo) read(video) else null)
+            }
+            if (hasVideo) gallery.trash(video.uri.toUri())
+            if (hasPhoto) gallery.trash(photo.uri.toUri())
+            dao.save(LivePhoto(asset, joined.toString(), problem = null, finished = true))
         } catch (e: Exception) {
             Log.w("PhotoBridge", "no se pudo unir ${photo.name}", e)
-            LivePhoto(asset, uri = null, problem = "${photo.name}: ${e.message ?: e.javaClass.simpleName}")
+            dao.save(LivePhoto(asset, joined?.toString(), "${photo.name}: ${e.message ?: e.javaClass.simpleName}"))
         } catch (e: OutOfMemoryError) {
-            LivePhoto(asset, uri = null, problem = "${photo.name}: demasiado grande")
+            dao.save(LivePhoto(asset, joined?.toString(), "${photo.name}: demasiado grande"))
         }
-        dao.save(result)
     }
 
-    private fun create(photo: ReceivedFile, video: ReceivedFile): Uri {
-        val videoBytes = read(video)
+    private fun create(photo: ReceivedFile, video: ReceivedFile, videoBytes: ByteArray): Uri {
         val joined = MotionPhoto.create(read(photo), videoBytes)
         val date = gallery.dateTaken(photo.uri.toUri())
         val uri = gallery.insert(MotionPhoto.filename(photo.name), date, uniqueTag = photo.sha256.take(8))
@@ -62,18 +93,28 @@ class LivePhotoJoiner(context: Context, private val dao: ReceivedDao, private va
     }
 
     /** Lo relee del disco: el video tiene que estar intacto y Android tiene que poder abrir la foto. */
-    private fun check(uri: Uri, video: ByteArray) {
+    private fun check(uri: Uri, video: ByteArray?) {
         val written = resolver.openInputStream(uri)?.use { it.readBytes() }
-        if (written == null || !MotionPhoto.contains(written, video)) throw IOException("el archivo unido no se lee bien")
+        if (written == null || (video != null && !MotionPhoto.contains(written, video))) {
+            throw IOException("el archivo unido no se lee bien")
+        }
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, _, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetSampleSize(8)
         }.recycle()
     }
 
-    private fun read(file: ReceivedFile): ByteArray =
-        resolver.openInputStream(file.uri.toUri())?.use { it.readBytes() } ?: throw IOException("falta ${file.name}")
+    /** Lee un original y confirma que sigue siendo el que envió el iPhone. */
+    private fun read(file: ReceivedFile): ByteArray {
+        val bytes = resolver.openInputStream(file.uri.toUri())?.use { it.readBytes() }
+            ?: throw IOException("falta ${file.name}")
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        if (hash != file.sha256) throw IOException("${file.name} cambió desde que llegó")
+        return bytes
+    }
 
+    // La clave es «asset/archivo», y las dos mitades son del mismo asset.
+    private val ReceivedFile.asset get() = key.substringBeforeLast('/')
     private val ReceivedFile.original get() = key.substringAfterLast('/')
     private val ReceivedFile.extension get() = original.substringAfterLast('.', "").lowercase()
     private val ReceivedFile.baseName get() = original.substringBeforeLast('.')

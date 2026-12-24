@@ -89,6 +89,7 @@ private fun HomeScreen(app: PhotoBridgeApp) {
     val code by app.pairing.code.collectAsStateWithLifecycle()
     val count by app.received.observeCount().collectAsStateWithLifecycle(0)
     val joined by app.received.observeJoined().collectAsStateWithLifecycle(0)
+    val remaining by app.livePhotos.remaining.collectAsStateWithLifecycle()
     val joinProblem by app.received.observeJoinProblem().collectAsStateWithLifecycle(null)
     val latest by app.received.observeLatest(200).collectAsStateWithLifecycle(emptyList())
 
@@ -126,6 +127,9 @@ private fun HomeScreen(app: PhotoBridgeApp) {
                 )
                 if (joined > 0) {
                     Text(if (joined == 1) "1 Live Photo unida" else "$joined Live Photos unidas")
+                }
+                if (remaining > 0) {
+                    Text("Uniendo Live Photos, faltan $remaining. Deja la app abierta.")
                 }
                 joinProblem?.let {
                     Text("Live Photo sin unir: $it", color = MaterialTheme.colorScheme.error)

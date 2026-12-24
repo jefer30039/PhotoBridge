@@ -20,7 +20,7 @@ class PhotoBridgeApp : Application() {
     private val preferences by lazy { getSharedPreferences("photobridge", Context.MODE_PRIVATE) }
 
     val received by lazy { ReceivedDatabase.open(this).received() }
-    private val livePhotos by lazy { LivePhotoJoiner(this, received, CoroutineScope(SupervisorJob())) }
+    val livePhotos by lazy { LivePhotoJoiner(this, received, CoroutineScope(SupervisorJob())) }
     val store by lazy { MediaStoreFileStore(this, received, livePhotos::onReceived) }
     val pairing by lazy { Pairing(PreferencesTokenStore(preferences)) }
 
@@ -31,6 +31,11 @@ class PhotoBridgeApp : Application() {
 
     val deviceName: String by lazy {
         Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        livePhotos.joinEarlier()
     }
 
     val serverState = MutableStateFlow<ServerState>(ServerState.Off)

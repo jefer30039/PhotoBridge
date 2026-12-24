@@ -3,6 +3,7 @@ package io.github.jefer30039.photobridge.storage
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
@@ -46,8 +47,25 @@ internal class Gallery(private val resolver: ContentResolver) {
         resolver.delete(uri, null, null)
     }
 
+    /** A la papelera, donde Android lo guarda 30 días. Antes de Android 11 no hay papelera. */
+    fun trash(uri: Uri) {
+        val changed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null)
+        } else {
+            resolver.delete(uri, null, null)
+        }
+        if (changed == 0) throw IOException("no se pudo quitar el archivo suelto")
+    }
+
+    /** `false` también si está en la papelera. */
+    fun exists(uri: Uri): Boolean =
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } ?: false
+
     fun name(uri: Uri): String? = column(uri, MediaStore.MediaColumns.DISPLAY_NAME)
+
+    /** La fecha de la foto o, si no la lleva dentro, la del archivo, que se puso al recibirla. */
     fun dateTaken(uri: Uri): Long? = column(uri, MediaStore.MediaColumns.DATE_TAKEN)?.toLongOrNull()
+        ?: column(uri, MediaStore.MediaColumns.DATE_MODIFIED)?.toLongOrNull()?.times(1000)
 
     /**
      * Al publicar, Android recalcula `DATE_TAKEN` con los metadatos del archivo. Las capturas de
