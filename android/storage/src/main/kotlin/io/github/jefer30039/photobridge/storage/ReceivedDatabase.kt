@@ -1,0 +1,58 @@
+package io.github.jefer30039.photobridge.storage
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Lo que ya llegó. La fila se queda aunque el archivo se borre de la tablet: así, liberar espacio
+ * después de subirlo a Google Fotos no hace que el iPhone lo vuelva a enviar.
+ */
+@Entity(tableName = "received", indices = [Index("receivedAt")])
+data class ReceivedFile(
+    @PrimaryKey val key: String,
+    val sha256: String,
+    val name: String,
+    val uri: String,
+    val size: Long,
+    val receivedAt: Long,
+)
+
+@Dao
+interface ReceivedDao {
+    @Query("SELECT sha256 FROM received WHERE `key` = :key")
+    suspend fun sha256Of(key: String): String?
+
+    @Query("SELECT `key` FROM received WHERE `key` IN (:keys)")
+    suspend fun existing(keys: List<String>): List<String>
+
+    @Query("SELECT COUNT(*) FROM received")
+    suspend fun count(): Int
+
+    @Query("SELECT COUNT(*) FROM received")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT * FROM received ORDER BY receivedAt DESC LIMIT :limit")
+    fun observeLatest(limit: Int): Flow<List<ReceivedFile>>
+
+    @Upsert
+    suspend fun save(file: ReceivedFile)
+}
+
+@Database(entities = [ReceivedFile::class], version = 1)
+abstract class ReceivedDatabase : RoomDatabase() {
+    abstract fun received(): ReceivedDao
+
+    companion object {
+        fun open(context: Context): ReceivedDatabase =
+            Room.databaseBuilder(context.applicationContext, ReceivedDatabase::class.java, "received.db").build()
+    }
+}

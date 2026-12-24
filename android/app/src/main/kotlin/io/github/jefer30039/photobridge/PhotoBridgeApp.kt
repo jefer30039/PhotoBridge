@@ -1,0 +1,51 @@
+package io.github.jefer30039.photobridge
+
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import android.provider.Settings
+import android.os.Build
+import androidx.core.content.edit
+import io.github.jefer30039.photobridge.server.Pairing
+import io.github.jefer30039.photobridge.server.TokenStore
+import io.github.jefer30039.photobridge.storage.MediaStoreFileStore
+import io.github.jefer30039.photobridge.storage.ReceivedDatabase
+import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+
+class PhotoBridgeApp : Application() {
+    private val preferences by lazy { getSharedPreferences("photobridge", Context.MODE_PRIVATE) }
+
+    val received by lazy { ReceivedDatabase.open(this).received() }
+    val store by lazy { MediaStoreFileStore(this, received) }
+    val pairing by lazy { Pairing(PreferencesTokenStore(preferences)) }
+
+    val serverId: String by lazy {
+        preferences.getString("serverId", null)
+            ?: UUID.randomUUID().toString().also { preferences.edit { putString("serverId", it) } }
+    }
+
+    val deviceName: String by lazy {
+        Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+    }
+
+    val serverState = MutableStateFlow<ServerState>(ServerState.Off)
+}
+
+sealed interface ServerState {
+    data object Off : ServerState
+
+    /** [address] es null mientras la tablet no está en una red local. */
+    data class On(val address: String?) : ServerState
+    data class Failed(val reason: String) : ServerState
+}
+
+private class PreferencesTokenStore(private val preferences: SharedPreferences) : TokenStore {
+    override fun hashes(): Set<String> = preferences.getStringSet(KEY, null).orEmpty()
+    override fun add(hash: String) = preferences.edit { putStringSet(KEY, hashes() + hash) }
+    override fun clear() = preferences.edit { remove(KEY) }
+
+    private companion object {
+        const val KEY = "tokenHashes"
+    }
+}

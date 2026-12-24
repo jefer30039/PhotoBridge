@@ -1,0 +1,104 @@
+# Prueba la app en el simulador y, si se pide, genera el .ipa sin firmar (lo firma SideStore):
+#     gh workflow run ios.yml --ref <rama> -f ipa=true
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", "android/server/**", "android/devserver/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+    inputs:
+      ipa:
+        description: Generar el .ipa
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUNDLE_ID: io.github.jefer30039.photobridge
+
+jobs:
+  test:
+    # Runner estándar, gratis en repositorios públicos. NO usar xcode-27-xlarge: se cobra siempre.
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - name: Servidor de pruebas
+        working-directory: android
+        env: { PB_SERVER_ONLY: "1" }
+        run: ./gradlew --no-daemon :server:test :devserver:installDist
+      - name: Generar proyecto
+        working-directory: ios
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Encender simulador
+        run: |
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          xcrun simctl bootstatus "$udid" -b
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+      - name: Pruebas unitarias
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Sincronización completa en el simulador
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Debug -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          ./e2e.sh "$UDID" build/Build/Products/Debug-iphonesimulator/PhotoBridge.app \
+            ../android/devserver/build/install/devserver/bin/devserver "$RUNNER_TEMP/e2e"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: capturas
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ipa:
+    if: inputs.ipa
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v7
+      - name: Generar proyecto
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Compilar sin firmar
+        run: |
+          set -o pipefail
+          xcodebuild build -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Empaquetar
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/PhotoBridge.app Payload/
+          plutil -p Payload/PhotoBridge.app/Info.plist
+          # SideStore exige que el archivo se llame como el bundle id.
+          zip -qry "$BUNDLE_ID.ipa" Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PhotoBridge-ipa
+          path: ios/${{ env.BUNDLE_ID }}.ipa
+          if-no-files-found: error

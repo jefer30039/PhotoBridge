@@ -1,0 +1,72 @@
+package io.github.jefer30039.photobridge.devserver
+
+import io.github.jefer30039.photobridge.server.DEFAULT_PORT
+import io.github.jefer30039.photobridge.server.FileStore
+import io.github.jefer30039.photobridge.server.IncomingFile
+import io.github.jefer30039.photobridge.server.Pairing
+import io.github.jefer30039.photobridge.server.PendingFile
+import io.github.jefer30039.photobridge.server.PhotoBridgeServer
+import io.github.jefer30039.photobridge.server.TokenStore
+import java.io.File
+import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * La misma API que la tablet, pero guardando en una carpeta: sirve para probar el iPhone sin tablet.
+ *
+ *     ./gradlew :devserver:run --args="/tmp/recibidas 8765 123456"
+ */
+fun main(args: Array<String>) {
+    val directory = File(args.getOrElse(0) { "received" }).apply { mkdirs() }
+    val port = args.getOrNull(1)?.toInt() ?: DEFAULT_PORT
+    val fixedCode = args.getOrNull(2)
+
+    val pairing = Pairing(MemoryTokens(), newCode = { fixedCode ?: Pairing.randomCode() })
+    println("Guardando en ${directory.absolutePath}, puerto $port, código ${pairing.code.value}")
+    PhotoBridgeServer(DirectoryStore(directory), pairing, serverId = "devserver", name = "Servidor de pruebas")
+        .engine(port)
+        .start(wait = true)
+}
+
+private class MemoryTokens : TokenStore {
+    private val all = ConcurrentHashMap.newKeySet<String>()
+    override fun hashes(): Set<String> = all
+    override fun add(hash: String) { all += hash }
+    override fun clear() = all.clear()
+}
+
+private class DirectoryStore(private val directory: File) : FileStore {
+    private val known = ConcurrentHashMap<String, String>()
+
+    override suspend fun sha256Of(key: String) = known[key]
+    override suspend fun missing(keys: List<String>) = keys.filterNot(known::containsKey)
+    override suspend fun count() = known.size
+    override fun freeBytes() = directory.usableSpace
+
+    override suspend fun create(file: IncomingFile): PendingFile {
+        val temporary = File.createTempFile("incoming", ".part", directory)
+        return object : PendingFile {
+            override val output: OutputStream = temporary.outputStream()
+
+            override suspend fun commit(size: Long) {
+                val target = freeName(file.filename)
+                check(temporary.renameTo(target)) { "no se pudo mover a $target" }
+                file.createdAtMillis?.let(target::setLastModified)
+                known[file.key] = file.sha256
+                println("RECIBIDO ${target.name} $size ${file.sha256} ${file.key}")
+            }
+
+            override suspend fun discard() {
+                temporary.delete()
+            }
+        }
+    }
+
+    private fun freeName(name: String): File {
+        val base = name.substringBeforeLast('.')
+        val extension = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        return generateSequence(0) { it + 1 }
+            .map { File(directory, if (it == 0) name else "$base ($it)$extension") }
+            .first { !it.exists() }
+    }
+}

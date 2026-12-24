@@ -1,0 +1,16 @@
+.DS_Store
+# Android
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+# iOS (el .xcodeproj y los Info.plist los genera XcodeGen)
+*.xcodeproj/
+ios/PhotoBridge/Info.plist
+.build/
+.swiftpm/
+DerivedData/
+Payload/
+*.ipa
+xcuserdata/
