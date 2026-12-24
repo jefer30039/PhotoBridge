@@ -3,8 +3,10 @@ package io.github.jefer30039.photobridge
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -15,6 +17,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -28,6 +31,7 @@ import io.github.jefer30039.photobridge.server.SERVICE_TYPE
 import io.ktor.server.engine.EmbeddedServer
 import java.net.BindException
 import java.net.Inet4Address
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +52,32 @@ class ServerService : LifecycleService() {
     private var registration: NsdManager.RegistrationListener? = null
     private var address: String? = null
 
+    /** Se encendió sola al cargar, y por tanto se apaga sola al desenchufar. */
+    private var automatic = false
+    private var stopping: Job? = null
+    @Volatile private var lastUpload = 0L
+    private val activeUploads = AtomicInteger()
+
+    private val unplugged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            stopping?.cancel()
+            stopping = if (intent.action == Intent.ACTION_POWER_DISCONNECTED) {
+                lifecycleScope.launch { stopWhenQuiet() }
+            } else {
+                null
+            }
+        }
+    }
+
+    /** No corta un envío a mitad: espera un par de minutos sin recibir nada. */
+    private suspend fun stopWhenQuiet() {
+        do {
+            delay(QUIET_MILLIS)
+            val idle = SystemClock.elapsedRealtime() - lastUpload
+        } while (activeUploads.get() > 0 || idle < QUIET_MILLIS)
+        if (automatic) stopSelf()
+    }
+
     override fun onCreate() {
         super.onCreate()
         wakeLock = getSystemService(PowerManager::class.java)
@@ -55,25 +85,32 @@ class ServerService : LifecycleService() {
         @Suppress("DEPRECATION") // LOW_LATENCY solo actúa con la pantalla encendida.
         wifiLock = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PhotoBridge:upload")
+        ContextCompat.registerReceiver(
+            this,
+            unplugged,
+            IntentFilter(Intent.ACTION_POWER_DISCONNECTED).apply { addAction(Intent.ACTION_POWER_CONNECTED) },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_STOP) {
+            AutoStart.snooze(this)
             stopSelf()
             return START_NOT_STICKY
         }
+        automatic = intent?.getBooleanExtra(EXTRA_AUTOMATIC, false) ?: false
         try {
             ServiceCompat.startForeground(
-                this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
             )
         } catch (e: IllegalStateException) {
-            // Android 15 lo rechaza cuando ya se gastaron las 6 horas del día.
             fail("Android no deja encender el servidor ahora. Abre la app y prueba de nuevo.", e)
             return START_NOT_STICKY
         }
         if (starting == null) starting = lifecycleScope.launch { startServer() }
-        return START_STICKY
+        return START_REDELIVER_INTENT // Conserva si se encendió sola.
     }
 
     private suspend fun startServer() {
@@ -166,6 +203,8 @@ class ServerService : LifecycleService() {
 
     /** Los bloqueos cuentan referencias, así que dos subidas a la vez no se pisan. */
     private fun holdLocks(active: Boolean) {
+        lastUpload = SystemClock.elapsedRealtime()
+        activeUploads.addAndGet(if (active) 1 else -1)
         if (active) {
             wakeLock.acquire(MAX_UPLOAD_MILLIS)
             wifiLock.acquire()
@@ -175,14 +214,8 @@ class ServerService : LifecycleService() {
         }
     }
 
-    /** Android 15 avisa al llegar al límite diario; si no se detiene, cierra la app a la fuerza. */
-    override fun onTimeout(startId: Int, fgsType: Int) {
-        app.serverState.value =
-            ServerState.Failed("Android apagó el servidor: alcanzó el límite de 6 horas por día.")
-        stopSelf()
-    }
-
     override fun onDestroy() {
+        unregisterReceiver(unplugged)
         runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
         unadvertise()
         engine?.let { running -> Thread { running.stop(500, 2_000) }.start() }
@@ -216,15 +249,24 @@ class ServerService : LifecycleService() {
         private const val CHANNEL_ID = "server"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
+        private const val EXTRA_AUTOMATIC = "automatic"
+        private const val QUIET_MILLIS = 2 * 60 * 1000L
         private const val MAX_UPLOAD_MILLIS = 60 * 60 * 1000L
 
         private fun stopIntent(context: Context) =
             Intent(context, ServerService::class.java).setAction(ACTION_STOP)
 
-        fun start(context: Context) =
+        fun start(context: Context) {
+            AutoStart.clearSnooze(context)
             ContextCompat.startForegroundService(context, Intent(context, ServerService::class.java))
+        }
+
+        fun startAutomatically(context: Context) = ContextCompat.startForegroundService(
+            context, Intent(context, ServerService::class.java).putExtra(EXTRA_AUTOMATIC, true),
+        )
 
         fun stop(context: Context) {
+            AutoStart.snooze(context)
             context.stopService(Intent(context, ServerService::class.java))
         }
     }

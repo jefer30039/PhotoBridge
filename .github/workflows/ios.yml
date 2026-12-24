@@ -24,46 +24,58 @@ env:
   BUNDLE_ID: io.github.jefer30039.photobridge
 
 jobs:
-  test:
-    # Runner estándar, gratis en repositorios públicos. NO usar xcode-27-xlarge: se cobra siempre.
+  # Runner estándar, gratis en repositorios públicos. NO usar xcode-27-xlarge: se cobra siempre.
+  unit:
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ios
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: "21" }
-      - name: Servidor de pruebas
-        working-directory: android
-        env: { PB_SERVER_ONLY: "1" }
-        run: ./gradlew --no-daemon :server:test :devserver:installDist
-      - name: Generar proyecto
-        working-directory: ios
+      - name: Preparar
         run: |
-          xcodebuild -version
           command -v xcodegen || brew install xcodegen
           xcodegen generate
-      - name: Encender simulador
-        run: |
           # Un iPhone normal: el plegable tiene dos pantallas y simctl no sabe cuál capturar.
           udid=$(xcrun simctl list devices available --json \
             | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+( Pro)?$"))] | last | .udid')
           [ "$udid" != null ] || { xcrun simctl list devices available; exit 1; }
-          xcrun simctl bootstatus "$udid" -b
           echo "UDID=$udid" >> "$GITHUB_ENV"
       - name: Pruebas unitarias
-        working-directory: ios
         run: |
           set -o pipefail
-          xcodebuild test -project PhotoBridge.xcodeproj -scheme PhotoBridge \
+          # Sin paralelismo: si no, clona el simulador y tarda minutos para 8 pruebas.
+          xcodebuild test -project PhotoBridge.xcodeproj -scheme PhotoBridge -parallel-testing-enabled NO \
             -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
-      - name: Sincronización completa en el simulador
-        working-directory: ios
+
+  e2e:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - name: Compilar la app y el servidor, y encender el simulador
+        env: { PB_SERVER_ONLY: "1" }
         run: |
-          set -o pipefail
-          xcodebuild build -project PhotoBridge.xcodeproj -scheme PhotoBridge \
-            -configuration Debug -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
-          ./e2e.sh "$UDID" build/Build/Products/Debug-iphonesimulator/PhotoBridge.app \
-            ../android/devserver/build/install/devserver/bin/devserver "$RUNNER_TEMP/e2e"
+          (cd ios && { command -v xcodegen || brew install xcodegen; } && xcodegen generate)
+          # Un iPhone normal: el plegable tiene dos pantallas y simctl no sabe cuál capturar.
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+( Pro)?$"))] | last | .udid')
+          [ "$udid" != null ] || { xcrun simctl list devices available; exit 1; }
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          (cd android && ./gradlew --no-daemon -q :server:test :devserver:installDist) & server=$!
+          xcodebuild build -quiet -project ios/PhotoBridge.xcodeproj -scheme PhotoBridge \
+            -configuration Debug -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO & app=$!
+          xcrun simctl bootstatus "$udid" -b & boot=$!
+          wait $server; wait $app; wait $boot
+      - name: Sincronización completa en el simulador
+        timeout-minutes: 15
+        run: |
+          ios/e2e.sh "$UDID" ios/build/Build/Products/Debug-iphonesimulator/PhotoBridge.app \
+            android/devserver/build/install/devserver/bin/devserver "$RUNNER_TEMP/e2e"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

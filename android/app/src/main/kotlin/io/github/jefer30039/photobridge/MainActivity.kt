@@ -1,8 +1,12 @@
 package io.github.jefer30039.photobridge
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
@@ -10,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,6 +42,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.jefer30039.photobridge.server.DEFAULT_PORT
 import io.github.jefer30039.photobridge.storage.ReceivedFile
@@ -105,6 +114,7 @@ private fun HomeScreen(app: PhotoBridgeApp) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item { ServerSwitch(state, toggle) }
+            item { AutoStartSwitch() }
             if (state is ServerState.On) item { PairingCard(code) }
             item {
                 Text(
@@ -140,6 +150,55 @@ private fun ServerSwitch(state: ServerState, onToggle: (Boolean) -> Unit) {
             )
         }
         Switch(checked = on, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun AutoStartSwitch() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(AutoStart.isEnabled(context)) }
+    var denied by remember { mutableStateOf(false) }
+    fun apply(on: Boolean) {
+        AutoStart.setEnabled(context, on)
+        enabled = on
+    }
+
+    val power = context.getSystemService(PowerManager::class.java)
+    // Desde Android 12 una app cerrada solo puede encender un servicio con esta excepción.
+    fun allowed() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        power.isIgnoringBatteryOptimizations(context.packageName)
+
+    val askException = rememberLauncherForActivityResult(StartActivityForResult()) {
+        denied = !allowed()
+        if (!denied) apply(true)
+    }
+
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = enabled, role = Role.Switch) { on ->
+            denied = false
+            if (!on || allowed()) {
+                apply(on)
+            } else {
+                @SuppressLint("BatteryLife") // No va a Google Play, y sin esto no funciona.
+                val request = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri(),
+                )
+                askException.launch(request)
+            }
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text("Encender al cargar", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (denied) "Android necesita ese permiso para encenderla con la app cerrada."
+                else "Recibe fotos sola mientras está enchufada y en el Wi-Fi.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (denied) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = enabled, onCheckedChange = null)
     }
 }
 

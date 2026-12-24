@@ -6,9 +6,12 @@ enum Capabilities {
     /// SideStore cambia el bundle id al firmar (y con él esta lista), así que no puede ser fijo.
     static var continuedProcessingPrefix: String? {
         guard let bundleID = Bundle.main.bundleIdentifier,
-              let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String],
-              permitted.contains("\(bundleID).sync.*") else { return nil }
+              permittedTasks.contains("\(bundleID).sync.*") else { return nil }
         return "\(bundleID).sync."
+    }
+
+    static var permittedTasks: [String] {
+        Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
     }
 }
 

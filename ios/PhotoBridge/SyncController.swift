@@ -7,6 +7,16 @@ import UIKit
 @MainActor
 @Observable
 final class SyncController {
+    /// Única: iOS puede arrancar la app en segundo plano, sin ninguna pantalla que la cree.
+    static let shared = SyncController()
+
+    /// Cómo fue el último envío hecho sin abrir la app.
+    struct AutomaticRun: Codable, Equatable {
+        let date: Date
+        let sentFiles: Int
+        let problem: String?
+    }
+
     enum Phase: Equatable {
         case idle
         case connecting
@@ -23,16 +33,21 @@ final class SyncController {
     private(set) var limitedAccess = false
     private(set) var lastSync = UserDefaults.standard.object(forKey: "lastSync") as? Date
 
+    private(set) var syncsWhileCharging = false
+    private(set) var lastAutomatic = UserDefaults.standard.data(forKey: "lastAutomatic")
+        .flatMap { try? JSONDecoder().decode(AutomaticRun.self, from: $0) }
+
     private let pairings = PairingStore()
     private let state = SyncStateFile()
     private var token: String?
     private var running: Task<Void, Never>?
     private var expired = false
+    private var sentSoFar = 0
     private var lastAttempt = Date.distantPast
 
     var isRunning: Bool { running != nil }
 
-    init() {
+    private init() {
         if let saved = pairings.load() {
             tablet = saved.tablet
             token = saved.token
@@ -47,6 +62,7 @@ final class SyncController {
         pairings.save(tablet, token: result.token)
         token = result.token
         self.tablet = tablet
+        scheduleWhileCharging()
         start()
     }
 
@@ -58,7 +74,9 @@ final class SyncController {
         token = nil
         phase = .idle
         lastSync = nil
+        lastAutomatic = nil
         UserDefaults.standard.removeObject(forKey: "lastSync")
+        UserDefaults.standard.removeObject(forKey: "lastAutomatic")
     }
 
     // MARK: Sincronización
@@ -68,13 +86,31 @@ final class SyncController {
         if phase == .interrupted || Date.now.timeIntervalSince(lastAttempt) > 60 { start() }
     }
 
-    func start() {
+    func start() { start(session: nil) }
+
+    /// Pide a iOS un turno mientras carga. Se renueva cada vez que se usa la app.
+    func scheduleWhileCharging() {
+        syncsWhileCharging = tablet != nil && ChargingSync.schedule()
+    }
+
+    /// iOS dio un turno con el iPhone cargando.
+    func startWhileCharging(_ session: any RunSession) {
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard running == nil, tablet != nil, token != nil, access == .authorized || access == .limited else {
+            return session.finish(success: true)
+        }
+        start(session: session)
+    }
+
+    private func start(session: (any RunSession)?) {
         guard running == nil, let tablet, let token else { return }
         lastAttempt = .now
         expired = false
+        sentSoFar = 0
         phase = .connecting
         running = Task {
-            await sync(tablet, token: token)
+            await sync(tablet, token: token, session: session)
+            if session != nil { recordAutomatic() }
             running = nil
         }
     }
@@ -90,7 +126,19 @@ final class SyncController {
         start()
     }
 
-    private func sync(_ tablet: PairedTablet, token: String) async {
+    private func recordAutomatic() {
+        let run: AutomaticRun
+        switch phase {
+        case .finished(let result): run = AutomaticRun(date: .now, sentFiles: result.sentFiles, problem: nil)
+        case .interrupted: run = AutomaticRun(date: .now, sentFiles: sentSoFar, problem: "iOS lo cortó antes de terminar.")
+        case .failed(let reason): run = AutomaticRun(date: .now, sentFiles: sentSoFar, problem: reason)
+        default: return
+        }
+        lastAutomatic = run
+        UserDefaults.standard.set(try? JSONEncoder().encode(run), forKey: "lastAutomatic")
+    }
+
+    private func sync(_ tablet: PairedTablet, token: String, session given: (any RunSession)?) async {
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = false }
 
@@ -99,10 +147,12 @@ final class SyncController {
         limitedAccess = access == .limited
         guard access == .authorized || access == .limited else {
             phase = .failed(SyncError.photosDenied.localizedDescription)
+            given?.finish(success: false)
             return
         }
 
-        let session = await RunSessions.begin { [weak self] in
+        let session: any RunSession = if let given { given } else { await RunSessions.begin() }
+        session.onExpire { [weak self] in
             self?.expired = true
             self?.running?.cancel()
         }
@@ -141,6 +191,7 @@ final class SyncController {
         let watcher = Task {
             for await progress in updates {
                 phase = .syncing(progress)
+                sentSoFar = progress.sentFiles
                 session.report(progress)
             }
         }

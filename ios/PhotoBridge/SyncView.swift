@@ -37,6 +37,13 @@ struct SyncView: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity)
+
+            if controller.syncsWhileCharging {
+                Label(chargingText, systemImage: "bolt.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 24)
+            }
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .safeAreaInset(edge: .bottom) {
@@ -114,6 +121,15 @@ struct SyncView: View {
         case .interrupted: "Se cortó al salir de la app. Lo enviado ya está a salvo."
         case .failed(let reason): reason
         }
+    }
+
+    private var chargingText: String {
+        guard let last = controller.lastAutomatic else {
+            return "También se envía solo mientras el iPhone carga, casi siempre de noche."
+        }
+        let when = last.date.formatted(.relative(presentation: .named))
+        if let problem = last.problem { return "Mientras cargaba, \(when): \(problem)" }
+        return "Mientras cargaba, \(when): \(last.sentFiles == 0 ? "nada nuevo" : files(last.sentFiles))."
     }
 
     private func files(_ count: Int) -> String { count == 1 ? "1 archivo" : "\(count) archivos" }

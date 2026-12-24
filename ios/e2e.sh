@@ -7,47 +7,47 @@ bundle=io.github.jefer30039.photobridge
 mkdir -p "$out"
 log="$out/devserver.log"
 
+say() { echo "[$(date +%T)] $*"; }
+# En los runners simctl a veces se cuelga sin más: se corta a los N segundos y se repite.
+sim() {
+  local seconds=$1; shift
+  for try in 1 2 3; do
+    say "simctl $* (intento $try)"
+    perl -e 'alarm shift; exec @ARGV' "$seconds" xcrun simctl "$@" && return
+  done
+  echo "::error::simctl $1 no responde"; return 1
+}
+received() { grep -c '^RECIBIDO' "$log" || true; }
+
 "$devserver" "$out/received" 8765 123456 > "$log" 2>&1 &
 server=$!
 trap 'kill $server' EXIT
 
-xcrun simctl install "$udid" "$app"
-xcrun simctl launch "$udid" "$bundle"
-sleep 6
-xcrun simctl io "$udid" screenshot "$out/1-conectar.png"
-xcrun simctl terminate "$udid" "$bundle"
+# Una foto conocida: tiene que llegar byte a byte.
+photo="$(dirname "$0")/PhotoBridge/Assets.xcassets/AppIcon.appiconset/icon.png"
+known=$(shasum -a 256 "$photo" | cut -d' ' -f1)
+sim 90 addmedia "$udid" "$photo"
+sim 90 install "$udid" "$app"
+sim 60 privacy "$udid" grant photos "$bundle"
 
-# Esta captura también sirve de foto conocida: tiene que llegar byte a byte.
-xcrun simctl addmedia "$udid" "$out/1-conectar.png"
-known=$(shasum -a 256 "$out/1-conectar.png" | cut -d' ' -f1)
-xcrun simctl privacy "$udid" grant photos "$bundle"
-
-received() { grep -c '^RECIBIDO' "$log" || true; }
-settle() { # Espera a que pasen 8 s sin archivos nuevos.
-  local last=-1 quiet=0
-  for _ in $(seq 60); do
-    local now; now=$(received)
-    if [ "$now" = "$last" ]; then quiet=$((quiet + 1)); else quiet=0; last=$now; fi
-    [ "$quiet" -ge 8 ] && return
-    sleep 1
-  done
-}
-
-SIMCTL_CHILD_PB_PAIR=127.0.0.1:8765:123456 xcrun simctl launch "$udid" "$bundle"
-settle
-xcrun simctl io "$udid" screenshot "$out/2-terminado.png"
-first=$(received)
+export SIMCTL_CHILD_PB_PAIR=127.0.0.1:8765:123456
+sim 120 launch --terminate-running-process "$udid" "$bundle"
+say "esperando la foto conocida"
+for _ in $(seq 240); do grep -q " $known " "$log" && break; sleep 1; done
+last=-1 # Y a que pasen 10 s sin archivos nuevos.
+while [ "$(received)" != "$last" ]; do last=$(received); sleep 10; done
 cat "$log"
-grep -q "^RECIBIDO .* $known " "$log" || { echo "::error::no llegó la foto conocida"; exit 1; }
+grep -q " $known " "$log" || { sim 120 io "$udid" screenshot "$out/error.png"; echo "::error::no llegó la foto conocida"; exit 1; }
 for file in "$out"/received/*; do
-  grep -q "$(shasum -a 256 "$file" | cut -d' ' -f1)" "$log" || { echo "::error::$file está dañado"; exit 1; }
+  grep -q " $(shasum -a 256 "$file" | cut -d' ' -f1) " "$log" || { echo "::error::$file está dañado"; exit 1; }
 done
+sim 120 io "$udid" screenshot "$out/terminado.png"
 
 # Al volver a abrirla recuerda la tablet y no reenvía nada.
-xcrun simctl terminate "$udid" "$bundle"
-xcrun simctl launch "$udid" "$bundle"
-sleep 8
-xcrun simctl io "$udid" screenshot "$out/3-sin-novedades.png"
-[ "$(received)" = "$first" ] || { echo "::error::reenvió archivos que ya estaban"; exit 1; }
-echo "OK: $first archivos"
+unset SIMCTL_CHILD_PB_PAIR
+sim 120 launch --terminate-running-process "$udid" "$bundle"
+sleep 15
+sim 120 io "$udid" screenshot "$out/sin-novedades.png"
+[ "$(received)" = "$last" ] || { echo "::error::reenvió archivos que ya estaban"; exit 1; }
+say "OK: $last archivos"
 rm -r "${out:?}/received"

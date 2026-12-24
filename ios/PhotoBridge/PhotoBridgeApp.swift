@@ -1,9 +1,14 @@
+import PhotoBridgeCore
 import SwiftUI
 
 @main
 struct PhotoBridgeApp: App {
-    @State private var controller = SyncController()
+    private let controller = SyncController.shared
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        ChargingSync.register { SyncController.shared.startWhileCharging($0) }
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -16,7 +21,10 @@ struct PhotoBridgeApp: App {
             }
             .task { await controller.pairFromEnvironment() }
             .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active { controller.startIfDue() }
+                if phase == .active {
+                    controller.startIfDue()
+                    controller.scheduleWhileCharging()
+                }
             }
         }
     }

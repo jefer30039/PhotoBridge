@@ -6,17 +6,18 @@ import UIKit
 public protocol RunSession: AnyObject {
     /// `false`: quedan unos 30 segundos desde que se sale.
     var continuesInBackground: Bool { get }
+    /// Se llama si el sistema (o el usuario, desde la Live Activity de iOS) corta el trabajo.
+    func onExpire(_ action: @escaping @MainActor @Sendable () -> Void)
     func report(_ progress: SyncProgress)
     func finish(success: Bool)
 }
 
 @MainActor
 public enum RunSessions {
-    /// La mejor sesión disponible. `onExpire` se llama si el sistema (o el usuario, desde la Live
-    /// Activity que muestra iOS) corta el trabajo.
-    public static func begin(onExpire: @escaping @MainActor @Sendable () -> Void) async -> any RunSession {
-        if let session = await ContinuedSession.begin(onExpire: onExpire) { return session }
-        return ShortSession(onExpire: onExpire)
+    /// La mejor sesión disponible cuando la app está abierta.
+    public static func begin() async -> any RunSession {
+        if let session = await ContinuedSession.begin() { return session }
+        return ShortSession()
     }
 }
 
@@ -26,15 +27,18 @@ public enum RunSessions {
 private final class ShortSession: RunSession {
     let continuesInBackground = false
     private var identifier = UIBackgroundTaskIdentifier.invalid
+    private var expireAction: (@MainActor @Sendable () -> Void)?
 
-    init(onExpire: @escaping @MainActor @Sendable () -> Void) {
+    init() {
         identifier = UIApplication.shared.beginBackgroundTask(withName: "sync") { [weak self] in
             MainActor.assumeIsolated {
-                onExpire()
+                self?.expireAction?()
                 self?.finish(success: false)
             }
         }
     }
+
+    func onExpire(_ action: @escaping @MainActor @Sendable () -> Void) { expireAction = action }
 
     func report(_ progress: SyncProgress) {}
 
@@ -60,13 +64,13 @@ private final class ContinuedSession: RunSession {
         task.progress.totalUnitCount = 1000
     }
 
-    static func begin(onExpire: @escaping @MainActor @Sendable () -> Void) async -> ContinuedSession? {
+    static func begin() async -> ContinuedSession? {
         guard let prefix = Capabilities.continuedProcessingPrefix else { return nil }
         // Un identificador nuevo cada vez: registrar dos veces el mismo cierra la app.
         let identifier = prefix + UUID().uuidString
         let handoff = Handoff()
         let submitted = CrashGuard(name: "continuedProcessing").run {
-            submit(identifier, title: title, handoff: handoff, onExpire: onExpire)
+            submit(identifier, title: title, handoff: handoff)
         }
         guard submitted == true else { return nil }
         guard let task = await handoff.wait(for: .seconds(3)) else {
@@ -78,12 +82,10 @@ private final class ContinuedSession: RunSession {
 
     // Fuera del actor principal: el sistema llama a estos cierres desde una cola propia.
     private nonisolated static func submit(
-        _ identifier: String, title: String, handoff: Handoff,
-        onExpire: @escaping @MainActor @Sendable () -> Void
+        _ identifier: String, title: String, handoff: Handoff
     ) -> Bool {
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { @Sendable task in
             guard let task = task as? BGContinuedProcessingTask else { return task.setTaskCompleted(success: false) }
-            task.expirationHandler = { @Sendable in Task { @MainActor in onExpire() } }
             handoff.resolve(TaskBox(value: task))
         }
         guard registered else { return false }
@@ -95,6 +97,10 @@ private final class ContinuedSession: RunSession {
         } catch {
             return false
         }
+    }
+
+    func onExpire(_ action: @escaping @MainActor @Sendable () -> Void) {
+        task.expirationHandler = { @Sendable in Task { @MainActor in action() } }
     }
 
     func report(_ progress: SyncProgress) {

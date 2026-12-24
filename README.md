@@ -11,6 +11,7 @@ Copia las fotos y videos originales del iPhone a una tablet Android por el Wi-Fi
 1. En la tablet, abre PhotoBridge y enciende «Recibir fotos».
 2. En el iPhone, elige la tablet (o escribe su dirección) y pon el código de 6 dígitos.
 3. Desde ahí, cada vez que abras la app se envía lo nuevo.
+4. Para que se envíe solo, activa «Encender al cargar» en la tablet y deja los dos cargando en el mismo Wi-Fi. iOS elige el momento, casi siempre de noche.
 
 La conexión es HTTP sin cifrar: úsala solo en una red de confianza.
 

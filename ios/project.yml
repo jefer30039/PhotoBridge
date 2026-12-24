@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
 
 packages:
@@ -39,8 +39,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UIBackgroundModes: [processing]
-        # El comodín es obligatorio. SideStore cambia el prefijo junto con el bundle id.
-        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).sync.*"]
+        # «sync» sigue tras salir de la app y su comodín es obligatorio; «charging» corre mientras
+        # carga. SideStore cambia el prefijo junto con el bundle id.
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).sync.*", "$(PRODUCT_BUNDLE_IDENTIFIER).charging"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.jefer30039.photobridge
