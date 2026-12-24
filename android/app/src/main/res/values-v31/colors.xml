@@ -1,0 +1,4 @@
+<resources>
+    <!-- El mismo fondo de Material You que usa la app, para que no haya un salto al abrir. -->
+    <color name="window_background">@android:color/system_neutral1_10</color>
+</resources>

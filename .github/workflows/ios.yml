@@ -127,6 +127,19 @@ jobs:
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Dibujar el icono como lo verá iOS
+        run: |
+          mkdir icono
+          for look in Default Dark ClearLight ClearDark TintedLight TintedDark; do
+            "$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool" \
+              PhotoBridge/AppIcon.icon --export-image --output-file "icono/$look.png" \
+              --platform iOS --rendition "$look" --width 512 --height 512 --scale 1
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: icono
+          path: ios/icono
+          retention-days: 7
       - name: Empaquetar
         run: |
           mkdir Payload

@@ -24,7 +24,7 @@ server=$!
 trap 'kill $server' EXIT
 
 # Una foto conocida: tiene que llegar byte a byte.
-photo="$(dirname "$0")/PhotoBridge/Assets.xcassets/AppIcon.appiconset/icon.png"
+photo="$(dirname "$0")/e2e-photo.png"
 known=$(shasum -a 256 "$photo" | cut -d' ' -f1)
 sim 90 addmedia "$udid" "$photo"
 sim 90 install "$udid" "$app"
@@ -42,6 +42,15 @@ for file in "$out"/received/*; do
   grep -q " $(shasum -a 256 "$file" | cut -d' ' -f1) " "$log" || { echo "::error::$file está dañado"; exit 1; }
 done
 sim 120 io "$udid" screenshot "$out/terminado.png"
+
+# Parada antes de ejecutar nada: lo que se ve es la pantalla de inicio.
+for look in light dark; do
+  sim 30 ui "$udid" appearance "$look"
+  sim 120 launch --wait-for-debugger --terminate-running-process "$udid" "$bundle"
+  sleep 3
+  sim 120 io "$udid" screenshot "$out/inicio-$look.png"
+done
+sim 30 ui "$udid" appearance light
 
 # Al volver a abrirla recuerda la tablet y no reenvía nada.
 unset SIMCTL_CHILD_PB_PAIR

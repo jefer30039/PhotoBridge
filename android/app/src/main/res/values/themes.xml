@@ -1,4 +1,14 @@
 <resources>
-    <style name="Theme.PhotoBridge" parent="android:Theme.Material.Light.NoActionBar" />
-    <color name="icon_background">#F3EBDD</color>
+    <style name="Theme.PhotoBridge" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+    <!-- La pantalla que se ve mientras carga la app. -->
+    <style name="Theme.PhotoBridge.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/window_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="postSplashScreenTheme">@style/Theme.PhotoBridge</item>
+    </style>
+    <color name="icon_background">#FFFFFF</color>
+    <color name="window_background">#FFFFFF</color>
+    <color name="splash_photo">#3C4043</color>
 </resources>
