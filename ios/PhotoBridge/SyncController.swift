@@ -126,6 +126,21 @@ final class SyncController {
         start()
     }
 
+    // MARK: Liberar espacio
+
+    /// Lo que se puede borrar del iPhone porque la tablet lo recibió.
+    func findRemovable(takenBefore date: Date) async throws -> Removable {
+        guard let tablet, let token else { throw SyncError.unauthorized }
+        let located = try await TabletLocator().locate(tablet, token: token)
+        let client = TabletClient(address: located.address, token: token)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PB_FREE"] != nil {
+            return try await SpaceCleaner(scanner: LibraryScanner(), tablet: client, minimumStay: 0).find(takenBefore: date)
+        }
+        #endif
+        return try await SpaceCleaner(scanner: LibraryScanner(), tablet: client).find(takenBefore: date)
+    }
+
     private func recordAutomatic() {
         let run: AutomaticRun
         switch phase {
@@ -210,6 +225,7 @@ final class SyncController {
     /// Para la prueba automática en el simulador: `PB_PAIR=127.0.0.1:8765:123456`.
     func pairFromEnvironment() async {
         #if DEBUG
+        await addEditedPhotoFromEnvironment()
         guard tablet == nil, let value = ProcessInfo.processInfo.environment["PB_PAIR"] else { return }
         let parts = value.split(separator: ":").map(String.init)
         guard parts.count == 3, let address = TabletAddress(parts[0] + ":" + parts[1]) else { return }
@@ -220,4 +236,51 @@ final class SyncController {
         }
         #endif
     }
+
+    #if DEBUG
+    /// Crea una foto y la edita, como haría un editor: `PB_EDITED=original.jpg:como-se-ve.jpg`.
+    private func addEditedPhotoFromEnvironment() async {
+        guard let value = ProcessInfo.processInfo.environment["PB_EDITED"] else { return }
+        let paths = value.split(separator: ":").map { URL(filePath: String($0)) }
+        guard paths.count == 2, await PHPhotoLibrary.requestAuthorization(for: .readWrite) == .authorized else { return }
+        do {
+            try await Self.addPhoto(paths[0], seenAs: paths[1])
+            Self.log("creada")
+        } catch {
+            Self.log("\(error)")
+        }
+    }
+
+    private nonisolated static func log(_ text: String) {
+        FileHandle.standardError.write(Data("PB_EDITED: \(text)\n".utf8))
+    }
+
+    /// Crear y editar en el mismo cambio: editar una foto que ya existe pide permiso.
+    @concurrent
+    private nonisolated static func addPhoto(_ original: URL, seenAs edited: URL) async throws {
+        let render = try Data(contentsOf: edited)
+        try await PHPhotoLibrary.shared().performChanges { @Sendable in
+            let request = PHAssetCreationRequest.forAsset()
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = "EDITADA.JPG"
+            request.addResource(with: .photo, fileURL: original, options: options)
+            guard let placeholder = request.placeholderForCreatedAsset else { return log("sin placeholder") }
+            let output = PHContentEditingOutput(placeholderForCreatedAsset: placeholder)
+            output.adjustmentData = PHAdjustmentData(
+                formatIdentifier: "io.github.jefer30039.photobridge.prueba", formatVersion: "1", data: Data([1]))
+            do {
+                try render.write(to: output.renderedContentURL)
+                request.contentEditingOutput = output
+            } catch {
+                log("\(error)")
+            }
+        }
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = 1
+        guard let asset = PHAsset.fetchAssets(with: options).firstObject else { return }
+        let resources = PHAssetResource.assetResources(for: asset).map { "\($0.type.rawValue) \($0.originalFilename)" }
+        log("\(resources) editada: \(String(describing: asset.adjustmentTimestamp))")
+    }
+    #endif
 }

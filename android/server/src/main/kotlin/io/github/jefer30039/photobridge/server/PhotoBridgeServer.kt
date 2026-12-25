@@ -66,6 +66,17 @@ class PhotoBridgeServer(
                     if (!call.authorized()) return@post
                     call.respond(MissingResponse(store.missing(call.receive<MissingRequest>().keys)))
                 }
+                post("/current") {
+                    if (!call.authorized()) return@post
+                    val current = call.receive<CurrentRequest>().keys
+                    // Que el iPhone corte la conexión no debe dejarlo a medias.
+                    val retired = withContext(NonCancellable) { store.retireOthers(current) }
+                    call.respond(CurrentResponse(retired))
+                }
+                post("/check") {
+                    if (!call.authorized()) return@post
+                    call.respond(CheckResponse(store.check(call.receive<CheckRequest>().keys)))
+                }
                 put("/files/{key}") {
                     if (!call.authorized()) return@put
                     val file = call.incomingFile()

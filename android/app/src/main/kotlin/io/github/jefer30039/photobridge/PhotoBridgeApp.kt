@@ -15,15 +15,17 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
 
 class PhotoBridgeApp : Application() {
     private val preferences by lazy { getSharedPreferences("photobridge", Context.MODE_PRIVATE) }
 
     val received by lazy { ReceivedDatabase.open(this).received() }
-    val livePhotos by lazy { LivePhotoJoiner(this, received, CoroutineScope(SupervisorJob())) }
+    private val galleryLock = Mutex()
+    val livePhotos by lazy { LivePhotoJoiner(this, received, CoroutineScope(SupervisorJob()), galleryLock) }
     val arrivals = Arrivals()
     val store by lazy {
-        MediaStoreFileStore(this, received) { file ->
+        MediaStoreFileStore(this, received, galleryLock) { file ->
             arrivals.add(file.key, file.receivedAt)
             livePhotos.onReceived(file)
         }

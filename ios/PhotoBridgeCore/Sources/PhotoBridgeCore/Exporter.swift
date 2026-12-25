@@ -6,7 +6,7 @@ public protocol ResourceExporting: Sendable {
     func export(_ resource: LibraryResource) async throws -> ExportedFile
 }
 
-/// Copia el original a un archivo temporal y calcula su SHA-256 en el camino.
+/// Copia el archivo tal como lo guarda el iPhone a uno temporal y calcula su SHA-256 en el camino.
 public struct Exporter: ResourceExporting {
     private let directory = FileManager.default.temporaryDirectory.appending(path: "export")
 
@@ -18,7 +18,9 @@ public struct Exporter: ResourceExporting {
     public func export(_ resource: LibraryResource) async throws -> ExportedFile {
         guard
             let asset = PHAsset.fetchAssets(withLocalIdentifiers: [resource.assetID], options: nil).firstObject,
-            let source = LibraryScanner.originals(of: asset).first(where: { $0.originalFilename == resource.filename })
+            // Si se editó después de listarla, ya no aparece y se vuelve a revisar en la próxima.
+            let source = (LibraryScanner.files(of: asset, asSeen: true) + LibraryScanner.files(of: asset, asSeen: false))
+                .first(where: { $0.resource.key == resource.key })?.source
         else { throw CocoaError(.fileNoSuchFile) }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

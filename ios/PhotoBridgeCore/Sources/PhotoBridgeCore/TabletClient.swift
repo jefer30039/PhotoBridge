@@ -7,6 +7,10 @@ public protocol TabletAPI: Sendable {
         _ file: ExportedFile, as resource: LibraryResource,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws
+    /// Los archivos vigentes de estos assets. La tablet quita sus otras versiones si ya los tiene todos.
+    func setCurrent(_ keys: [String]) async throws
+    /// Los que recibió, y si siguen en su galería.
+    func check(_ keys: [String]) async throws -> [CheckedFile]
 }
 
 public struct TabletAddress: Codable, Sendable, Hashable {
@@ -97,6 +101,27 @@ public struct TabletClient: TabletAPI {
         return Set(reply.missing)
     }
 
+    public func setCurrent(_ keys: [String]) async throws {
+        struct Body: Encodable { let keys: [String] }
+        struct Reply: Decodable { let retired: Int }
+        var request = request("current")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(keys: keys))
+        let _: Reply = try await send(request)
+    }
+
+    public func check(_ keys: [String]) async throws -> [CheckedFile] {
+        struct Body: Encodable { let keys: [String] }
+        struct Reply: Decodable { let files: [CheckedFile] }
+        var request = request("check")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(keys: keys))
+        let reply: Reply = try await send(request)
+        return reply.files
+    }
+
     public func upload(
         _ file: ExportedFile, as resource: LibraryResource,
         onProgress: @escaping @Sendable (Double) -> Void
@@ -126,7 +151,9 @@ public struct TabletClient: TabletAPI {
     private func send<Reply: Decodable>(_ request: URLRequest) async throws -> Reply {
         let (data, response) = try await Self.reachable { try await session.data(for: request) }
         try Self.check(response)
-        return try JSONDecoder().decode(Reply.self, from: data)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return try decoder.decode(Reply.self, from: data)
     }
 
     /// Unifica los errores de red. Cancelar no es un fallo de red.

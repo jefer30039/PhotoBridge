@@ -3,10 +3,13 @@ package io.github.jefer30039.photobridge.devserver
 import io.github.jefer30039.photobridge.server.DEFAULT_PORT
 import io.github.jefer30039.photobridge.server.FileStore
 import io.github.jefer30039.photobridge.server.IncomingFile
+import io.github.jefer30039.photobridge.server.CheckedFile
 import io.github.jefer30039.photobridge.server.Pairing
 import io.github.jefer30039.photobridge.server.PendingFile
 import io.github.jefer30039.photobridge.server.PhotoBridgeServer
 import io.github.jefer30039.photobridge.server.TokenStore
+import io.github.jefer30039.photobridge.server.assetOf
+import io.github.jefer30039.photobridge.server.editionOf
 import java.io.File
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -36,9 +39,13 @@ private class MemoryTokens : TokenStore {
 }
 
 private class DirectoryStore(private val directory: File) : FileStore {
-    private val known = ConcurrentHashMap<String, String>()
+    private class Stored(val sha256: String, val file: File) {
+        val receivedAt = System.currentTimeMillis()
+    }
 
-    override suspend fun sha256Of(key: String) = known[key]
+    private val known = ConcurrentHashMap<String, Stored>()
+
+    override suspend fun sha256Of(key: String) = known[key]?.sha256
     override suspend fun missing(keys: List<String>) = keys.filterNot(known::containsKey)
     override suspend fun count() = known.size
     override fun freeBytes() = directory.usableSpace
@@ -52,7 +59,7 @@ private class DirectoryStore(private val directory: File) : FileStore {
                 val target = freeName(file.filename)
                 check(temporary.renameTo(target)) { "no se pudo mover a $target" }
                 file.createdAtMillis?.let(target::setLastModified)
-                known[file.key] = file.sha256
+                known[file.key] = Stored(file.sha256, target)
                 println("RECIBIDO ${target.name} $size ${file.sha256} ${file.key}")
             }
 
@@ -60,6 +67,23 @@ private class DirectoryStore(private val directory: File) : FileStore {
                 temporary.delete()
             }
         }
+    }
+
+    override suspend fun retireOthers(current: List<String>): Int {
+        val retired = current.groupBy(::assetOf).flatMap { (asset, keys) ->
+            val edition = editionOf(keys.first())
+            if (!known.keys.containsAll(keys)) emptyList()
+            else known.keys.filter { assetOf(it) == asset && editionOf(it) != edition }
+        }
+        for (key in retired) {
+            known.remove(key)?.file?.delete()
+            println("RETIRADO $key")
+        }
+        return retired.distinctBy { assetOf(it) + editionOf(it) }.size
+    }
+
+    override suspend fun check(keys: List<String>) = keys.mapNotNull { key ->
+        known[key]?.let { CheckedFile(key, it.file.length(), it.receivedAt, present = it.file.exists()) }
     }
 
     private fun freeName(name: String): File {

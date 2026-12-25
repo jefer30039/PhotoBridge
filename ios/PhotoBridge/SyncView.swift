@@ -4,6 +4,7 @@ import SwiftUI
 struct SyncView: View {
     let controller: SyncController
     @State private var confirmForget = false
+    @State private var freeingSpace = false
 
     var body: some View {
         ScrollView {
@@ -65,9 +66,15 @@ struct SyncView: View {
             Menu("Opciones", systemImage: "ellipsis") {
                 Button("Revisar todas las fotos", systemImage: "arrow.clockwise", action: controller.checkEverything)
                     .disabled(controller.isRunning)
+                Button("Liberar espacio", systemImage: "externaldrive.badge.minus") { freeingSpace = true }
+                    .disabled(controller.isRunning)
                 Button("Olvidar esta tablet", systemImage: "trash", role: .destructive) { confirmForget = true }
             }
         }
+        .sheet(isPresented: $freeingSpace) { FreeSpaceView(controller: controller) }
+        #if DEBUG
+        .task { freeingSpace = ProcessInfo.processInfo.environment["PB_FREE"] != nil }
+        #endif
         .confirmationDialog("¿Olvidar esta tablet?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Olvidar", role: .destructive, action: controller.forgetTablet)
         } message: {

@@ -114,6 +114,47 @@ class PhotoBridgeServerTest {
     }
 
     @Test
+    fun `avisa cual es la version vigente`() = run { client ->
+        val body = """{"keys":["a/L0/001/IMG_1~pb5.HEIC"]}"""
+        suspend fun current(token: String) = client.post("/v1/current") {
+            header("Authorization", "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        assertEquals(HttpStatusCode.Unauthorized, current("falso").status)
+        assertTrue(store.current.isEmpty())
+        val response = current(client.token())
+        assertEquals(1, Json.decodeFromString<CurrentResponse>(response.bodyAsText()).retired)
+        assertEquals(listOf("a/L0/001/IMG_1~pb5.HEIC"), store.current)
+    }
+
+    @Test
+    fun `dice que archivos siguen guardados`() = run { client ->
+        suspend fun check(token: String) = client.post("/v1/check") {
+            header("Authorization", "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"keys":["k","otra"]}""")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, check("falso").status)
+        val token = client.token()
+        client.upload(token, "k", byteArrayOf(1, 2, 3))
+        assertEquals(
+            listOf(CheckedFile("k", 3, receivedAt = 7, present = true)),
+            Json.decodeFromString<CheckResponse>(check(token).bodyAsText()).files,
+        )
+    }
+
+    @Test
+    fun `la clave dice el asset y la edicion`() {
+        assertEquals("A/L0/001", assetOf("A/L0/001/IMG_1~pb5.HEIC"))
+        assertEquals("~pb1735001234567", editionOf("A/L0/001/IMG_1~pb1735001234567.HEIC"))
+        assertEquals("", editionOf("A/L0/001/IMG_1.HEIC"))
+        assertEquals("", editionOf("A/L0/001/20200101~2.jpg")) // Nombres reales de otras cámaras.
+        assertEquals("", editionOf("A/L0/001/x~pb5.copia.jpg"))
+        assertEquals("", editionOf("A~pb5/L0/001/x.jpg"))
+    }
+
+    @Test
     fun `el nombre no puede salir de la carpeta`() {
         assertEquals("passwd", safeFilename("../../etc/passwd"))
         assertEquals("x.jpg", safeFilename("..\\x.jpg"))
@@ -133,12 +174,15 @@ private class MemoryStore : FileStore {
     val files = mutableMapOf<String, ByteArray>()
     val names = mutableMapOf<String, String>()
     var discarded = 0
+    var current = emptyList<String>()
     var free = Long.MAX_VALUE / 2
 
     override suspend fun sha256Of(key: String) = files[key]?.let(::sha256Hex)
     override suspend fun missing(keys: List<String>) = keys.filterNot(files::containsKey)
     override suspend fun count() = files.size
     override fun freeBytes() = free
+    override suspend fun retireOthers(current: List<String>) = 1.also { this.current = current }
+    override suspend fun check(keys: List<String>) = keys.mapNotNull { key -> files[key]?.let { CheckedFile(key, it.size.toLong(), receivedAt = 7, present = true) } }
     override suspend fun create(file: IncomingFile) = object : PendingFile {
         override val output = ByteArrayOutputStream()
         override suspend fun commit(size: Long) {

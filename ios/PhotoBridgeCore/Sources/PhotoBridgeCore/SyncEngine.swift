@@ -56,10 +56,11 @@ public struct SyncEngine: Sendable {
         while !remaining.isEmpty {
             try Task.checkCancellation()
             let batch = Array(remaining.prefix(batchSize))
-            let resources = Dictionary(grouping: scanner.resources(of: batch), by: \.assetID)
+            let resources = Dictionary(grouping: scanner.resources(of: batch, asSeen: status.replacesEditions), by: \.assetID)
             let keys = batch.flatMap { resources[$0] ?? [] }.map(\.key)
             let missing = keys.isEmpty ? [] : try await retrying { try await tablet.missing(keys) }
 
+            var current: [String] = []
             for assetID in batch {
                 var complete = true
                 for resource in resources[assetID] ?? [] where missing.contains(resource.key) {
@@ -73,11 +74,20 @@ public struct SyncEngine: Sendable {
                         complete = false
                     }
                 }
-                if !complete { failed.append(assetID) }
+                if complete {
+                    current += (resources[assetID] ?? []).map(\.key)
+                } else {
+                    failed.append(assetID)
+                }
                 progress.checkedAssets += 1
                 progress.currentFile = nil
                 progress.currentFraction = 0
                 report(progress)
+            }
+
+            // Antes de darlos por hechos: si se corta aquí, se repite.
+            if status.replacesEditions, !current.isEmpty {
+                try await retrying { try await tablet.setCurrent(current) }
             }
 
             remaining = remaining.dropFirst(batch.count)

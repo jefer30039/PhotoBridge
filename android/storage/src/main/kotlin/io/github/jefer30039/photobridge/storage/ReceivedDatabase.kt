@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -31,6 +32,7 @@ data class ReceivedFile(
 /** Una Live Photo de la que ya se intentó hacer un solo archivo. */
 @Entity(tableName = "live_photos")
 data class LivePhoto(
+    /** El asset y, si está editada, la marca de la edición. */
     @PrimaryKey val asset: String,
     /** `null` si no se pudo unir. */
     val uri: String?,
@@ -59,8 +61,25 @@ interface ReceivedDao {
     @Upsert
     suspend fun save(file: ReceivedFile)
 
-    @Query("SELECT * FROM received WHERE `key` LIKE :prefix || '%'")
-    suspend fun filesOf(prefix: String): List<ReceivedFile>
+    @Query("SELECT * FROM received WHERE `key` IN (:keys)")
+    suspend fun filesFor(keys: List<String>): List<ReceivedFile>
+
+    /** Por rango y no con LIKE, que recorrería la tabla entera. «0» es el carácter que sigue a «/». */
+    @Query("SELECT * FROM received WHERE `key` > :asset || '/' AND `key` < :asset || '0'")
+    suspend fun filesOf(asset: String): List<ReceivedFile>
+
+    @Query("DELETE FROM received WHERE `key` IN (:keys)")
+    suspend fun forgetFiles(keys: List<String>)
+
+    @Query("DELETE FROM live_photos WHERE asset = :asset")
+    suspend fun forgetLivePhoto(asset: String)
+
+    /** Si el iPhone vuelve a esa versión, se la pedirá otra vez. */
+    @Transaction
+    suspend fun forget(keys: List<String>, livePhoto: String) {
+        forgetFiles(keys)
+        forgetLivePhoto(livePhoto)
+    }
 
     /** Los videos de los assets que tienen además otro archivo: casi siempre, Live Photos. */
     @Query(

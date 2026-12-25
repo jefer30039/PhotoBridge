@@ -30,14 +30,25 @@ sim 90 addmedia "$udid" "$photo"
 sim 90 install "$udid" "$app"
 sim 60 privacy "$udid" grant photos "$bundle"
 
-export SIMCTL_CHILD_PB_PAIR=127.0.0.1:8765:123456
-sim 120 launch --terminate-running-process "$udid" "$bundle"
-say "esperando la foto conocida"
-for _ in $(seq 240); do grep -q " $known " "$log" && break; sleep 1; done
+# Y una editada: tiene que llegar como se ve, no el original.
+folder="$(cd "$(dirname "$0")" && pwd)"
+original="$folder/e2e-edited-original.jpg" seen="$folder/e2e-edited-seen.jpg"
+seen_hash=$(shasum -a 256 "$seen" | cut -d' ' -f1)
+original_hash=$(shasum -a 256 "$original" | cut -d' ' -f1)
+
+export SIMCTL_CHILD_PB_PAIR=127.0.0.1:8765:123456 SIMCTL_CHILD_PB_EDITED="$original:$seen"
+sim 120 launch --terminate-running-process --stderr="$out/app.log" "$udid" "$bundle"
+unset SIMCTL_CHILD_PB_EDITED
+say "esperando las dos fotos"
+for _ in $(seq 240); do grep -q " $known " "$log" && grep -q " $seen_hash " "$log" && break; sleep 1; done
 last=-1 # Y a que pasen 10 s sin archivos nuevos.
 while [ "$(received)" != "$last" ]; do last=$(received); sleep 10; done
 cat "$log"
 grep -q " $known " "$log" || { sim 120 io "$udid" screenshot "$out/error.png"; echo "::error::no llegó la foto conocida"; exit 1; }
+grep PB_ "$out/app.log" || true
+sim 120 io "$udid" screenshot "$out/tras-editar.png"
+grep -q "^RECIBIDO EDITADA.JPG [0-9]* $seen_hash .*/EDITADA~pb[0-9]*.JPG$" "$log" || { echo "::error::no llegó la foto editada"; exit 1; }
+! grep -q " $original_hash " "$log" || { echo "::error::llegó el original de la foto editada"; exit 1; }
 for file in "$out"/received/*; do
   grep -q " $(shasum -a 256 "$file" | cut -d' ' -f1) " "$log" || { echo "::error::$file está dañado"; exit 1; }
 done
@@ -57,6 +68,10 @@ unset SIMCTL_CHILD_PB_PAIR
 sim 120 launch --terminate-running-process "$udid" "$bundle"
 sleep 15
 sim 120 io "$udid" screenshot "$out/sin-novedades.png"
+# «Liberar espacio» solo busca: borrar pide una confirmación de iOS que simctl no puede tocar.
+SIMCTL_CHILD_PB_FREE=1 sim 120 launch --terminate-running-process "$udid" "$bundle"
+sleep 12
+sim 120 io "$udid" screenshot "$out/liberar-espacio.png"
 [ "$(received)" = "$last" ] || { echo "::error::reenvió archivos que ya estaban"; exit 1; }
 say "OK: $last archivos"
 rm -r "${out:?}/received"

@@ -10,7 +10,7 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 
-/** Crea archivos en `Pictures/iPhone`. Nadie más los ve hasta [publish]. */
+/** Crea archivos en `Pictures/iPhone` (en Android 10, los videos en `Movies/iPhone`). Nadie más los ve hasta [publish]. */
 internal class Gallery(private val resolver: ContentResolver) {
     /** @param uniqueTag se añade al nombre si MediaStore no encuentra uno libre. */
     fun insert(filename: String, createdAtMillis: Long?, uniqueTag: String): Uri {
@@ -18,7 +18,7 @@ internal class Gallery(private val resolver: ContentResolver) {
         val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
         val (collection, folder) = when {
             mime.startsWith("image/") -> MediaStore.Images.Media.getContentUri(volume) to Environment.DIRECTORY_PICTURES
-            mime.startsWith("video/") -> MediaStore.Video.Media.getContentUri(volume) to Environment.DIRECTORY_PICTURES
+            mime.startsWith("video/") -> MediaStore.Video.Media.getContentUri(volume) to VIDEO_FOLDER
             else -> MediaStore.Downloads.getContentUri(volume) to Environment.DIRECTORY_DOWNLOADS
         }
         fun values(name: String) = ContentValues().apply {
@@ -57,9 +57,23 @@ internal class Gallery(private val resolver: ContentResolver) {
         if (changed == 0) throw IOException("no se pudo quitar el archivo suelto")
     }
 
-    /** `false` también si está en la papelera. */
-    fun exists(uri: Uri): Boolean =
-        resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } ?: false
+    /** `false` también si está en la papelera: al preguntar por un archivo concreto, Android la incluye. */
+    fun exists(uri: Uri): Boolean {
+        val hasTrash = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val column = if (hasTrash) MediaStore.MediaColumns.IS_TRASHED else MediaStore.MediaColumns._ID
+        return resolver.query(uri, arrayOf(column), null, null, null)?.use {
+            it.moveToFirst() && (!hasTrash || it.getInt(0) == 0)
+        } ?: false
+    }
+
+    /** Lo que ocupa en el disco, no lo que dice MediaStore. `null` si no se puede leer. */
+    fun size(uri: Uri): Long? =
+        runCatching { resolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull()?.takeIf { it > 0 }
+
+    fun rename(uri: Uri, name: String) {
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
+        if (resolver.update(uri, values, null, null) == 0) throw IOException("no se pudo renombrar $uri")
+    }
 
     fun name(uri: Uri): String? = column(uri, MediaStore.MediaColumns.DISPLAY_NAME)
 
@@ -81,12 +95,17 @@ internal class Gallery(private val resolver: ContentResolver) {
             if (it.moveToFirst()) it.getString(0) else null
         }
 
-    private fun tagged(filename: String, tag: String): String {
+    fun tagged(filename: String, tag: String): String {
         val dot = filename.lastIndexOf('.')
         return if (dot < 0) "${filename}_$tag" else "${filename.substring(0, dot)}_$tag${filename.substring(dot)}"
     }
 
     private companion object {
         const val ALBUM = "iPhone"
+
+        // Android 10 no admite videos en Pictures.
+        val VIDEO_FOLDER: String =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.DIRECTORY_PICTURES
+            else Environment.DIRECTORY_MOVIES
     }
 }

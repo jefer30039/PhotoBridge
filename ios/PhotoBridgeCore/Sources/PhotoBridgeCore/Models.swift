@@ -2,14 +2,17 @@ import Foundation
 
 /// Un archivo de la fototeca. Una Live Photo son dos: la imagen y el video.
 public struct LibraryResource: Sendable, Hashable {
-    /// `localIdentifier` del asset + "/" + nombre del recurso. Identifica el archivo en la tablet.
+    /// `localIdentifier` del asset + "/" + nombre del archivo, con la marca de la edición si la hay
+    /// («IMG_1~pb1735001234567.HEIC»). Identifica el archivo en la tablet, que sabe leer esa marca.
     public let key: String
     public let assetID: String
     public let filename: String
     public let createdAt: Date?
 
-    public init(assetID: String, filename: String, createdAt: Date?) {
-        self.key = assetID + "/" + filename
+    public init(assetID: String, filename: String, edition: String = "", createdAt: Date?) {
+        let name = filename as NSString
+        let suffix = name.pathExtension.isEmpty ? "" : "." + name.pathExtension
+        self.key = assetID + "/" + (edition.isEmpty ? filename : name.deletingPathExtension + edition + suffix)
         self.assetID = assetID
         self.filename = filename
         self.createdAt = createdAt
@@ -31,6 +34,10 @@ public struct ExportedFile: Sendable {
 
 public struct TabletStatus: Codable, Sendable, Equatable {
     public let version: Int
+    /// Desde la versión 2 sabe sustituir una foto por su versión editada. Antes la duplicaría.
+    var replacesEditions: Bool { version >= 2 }
+    /// Desde la 3 dice qué archivos siguen en su galería.
+    var checksFiles: Bool { version >= 3 }
     public let serverId: String
     public let name: String
     public let freeBytes: Int64
@@ -42,6 +49,22 @@ public struct TabletStatus: Codable, Sendable, Equatable {
         self.name = name
         self.freeBytes = freeBytes
         self.received = received
+    }
+}
+
+/// Un archivo que la tablet recibió.
+public struct CheckedFile: Codable, Sendable, Equatable {
+    public let key: String
+    public let size: Int64
+    public let receivedAt: Date
+    /// Sigue completo en su galería. Si no, no se puede comprobar que exista en algún sitio.
+    public let present: Bool
+
+    public init(key: String, size: Int64, receivedAt: Date, present: Bool) {
+        self.key = key
+        self.size = size
+        self.receivedAt = receivedAt
+        self.present = present
     }
 }
 
@@ -68,6 +91,7 @@ public enum SyncError: Error, Equatable {
     case unauthorized
     case tabletFull
     case wrongCode
+    case tabletOutdated
     /// El hash que calculó la tablet no coincide con el del iPhone.
     case corrupted
     case server(Int)
@@ -81,6 +105,7 @@ extension SyncError: LocalizedError {
         case .unauthorized: "La tablet ya no reconoce este iPhone. Vuelve a conectarla."
         case .tabletFull: "La tablet no tiene espacio."
         case .wrongCode: "El código no coincide. Mira el que muestra la tablet ahora."
+        case .tabletOutdated: "Actualiza PhotoBridge en la tablet para usar esta función."
         case .corrupted: "El archivo llegó dañado."
         case .server(let status): "La tablet respondió con un error (\(status))."
         }

@@ -16,6 +16,18 @@ interface FileStore {
     suspend fun count(): Int
     fun freeBytes(): Long
     suspend fun create(file: IncomingFile): PendingFile
+
+    /**
+     * Quita las otras versiones de estos assets, solo si las de [current] ya están completas.
+     * Devuelve cuántas versiones quitó.
+     */
+    suspend fun retireOthers(current: List<String>): Int
+
+    /**
+     * Los que se recibieron, y si siguen completos ahora mismo: el iPhone borra los suyos fiándose
+     * de esta respuesta. Los que nunca llegaron no aparecen.
+     */
+    suspend fun check(keys: List<String>): List<CheckedFile>
 }
 
 /** Un archivo a medio recibir. No es visible para nadie hasta [commit]. */

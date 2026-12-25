@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.jefer30039.photobridge"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.5.4"
+        versionCode = 11
+        versionName = "0.7.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
