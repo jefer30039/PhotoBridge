@@ -101,7 +101,7 @@ extension SyncError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .photosDenied: "PhotoBridge no tiene permiso para ver tus fotos."
-        case .tabletUnreachable: "No se encuentra la tablet. Revisa que esté en el mismo Wi-Fi y con «Recibir fotos» encendido."
+        case .tabletUnreachable: "No se encuentra la tablet. Revisa que esté en el mismo Wi-Fi y con PhotoBridge encendida."
         case .unauthorized: "La tablet ya no reconoce este iPhone. Vuelve a conectarla."
         case .tabletFull: "La tablet no tiene espacio."
         case .wrongCode: "El código no coincide. Mira el que muestra la tablet ahora."

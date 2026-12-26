@@ -47,6 +47,9 @@ class PhotoBridgeApp : Application() {
     }
 
     val serverState = MutableStateFlow<ServerState>(ServerState.Off)
+
+    /** Cuántos archivos están llegando ahora mismo. */
+    val activeUploads = MutableStateFlow(0)
 }
 
 sealed interface ServerState {

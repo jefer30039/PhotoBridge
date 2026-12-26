@@ -18,7 +18,7 @@ struct PairView: View {
     var body: some View {
         Form {
             Section {
-                Text("Abre PhotoBridge en la tablet y enciende «Recibir fotos». Ahí verás el código y la dirección.")
+                Text("Abre PhotoBridge en la tablet y toca «Recibir fotos». Si no ves el código, está en su menú, en «Conectar un iPhone».")
             }
 
             if !found.isEmpty {

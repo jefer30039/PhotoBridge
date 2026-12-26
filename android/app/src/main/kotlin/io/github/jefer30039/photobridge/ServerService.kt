@@ -33,13 +33,13 @@ import io.ktor.server.engine.EmbeddedServer
 import java.net.BindException
 import java.net.Inet4Address
 import java.util.Date
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -61,7 +61,6 @@ class ServerService : LifecycleService() {
     private var automatic = false
     private var stopping: Job? = null
     @Volatile private var lastUpload = 0L
-    private val activeUploads = AtomicInteger()
 
     private val unplugged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -85,7 +84,7 @@ class ServerService : LifecycleService() {
         while (wait > 0) {
             delay(wait)
             val idle = SystemClock.elapsedRealtime() - lastUpload
-            wait = if (activeUploads.get() > 0) QUIET_MILLIS else QUIET_MILLIS - idle
+            wait = if (app.activeUploads.value > 0) QUIET_MILLIS else QUIET_MILLIS - idle
         }
     }
 
@@ -236,7 +235,7 @@ class ServerService : LifecycleService() {
     /** Los bloqueos cuentan referencias, así que dos subidas a la vez no se pisan. */
     private fun holdLocks(active: Boolean) {
         lastUpload = SystemClock.elapsedRealtime()
-        activeUploads.addAndGet(if (active) 1 else -1)
+        app.activeUploads.update { if (active) it + 1 else it - 1 }
         if (active) {
             wakeLock.acquire(MAX_UPLOAD_MILLIS)
             wifiLock.acquire()

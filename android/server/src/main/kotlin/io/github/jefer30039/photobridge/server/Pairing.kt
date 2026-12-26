@@ -21,6 +21,9 @@ class Pairing(
     private val _code = MutableStateFlow(newCode())
     val code: StateFlow<String> = _code.asStateFlow()
 
+    /** Si ya se conectó algún iPhone. Al conectarse uno cambia también [code]. */
+    val isPaired: Boolean get() = tokens.hashes().isNotEmpty()
+
     private var failures = 0
 
     /**

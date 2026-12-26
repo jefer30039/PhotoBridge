@@ -1,7 +1,13 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// La misma versión que la app del iPhone. 0.9.0 → 900.
+val version = Properties().apply { rootDir.resolve("../version.xcconfig").inputStream().use(::load) }
+    .getProperty("MARKETING_VERSION")
 
 android {
     namespace = "io.github.jefer30039.photobridge"
@@ -10,9 +16,10 @@ android {
         applicationId = "io.github.jefer30039.photobridge"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.8.0"
+        versionCode = version.split('.').fold(0) { code, part -> code * 100 + part.toInt() }
+        versionName = version
     }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

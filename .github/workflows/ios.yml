@@ -5,7 +5,7 @@ name: iOS
 on:
   push:
     branches: [main]
-    paths: ["ios/**", "android/server/**", "android/devserver/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "version.xcconfig", "android/server/**", "android/devserver/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
     inputs:
       ipa:

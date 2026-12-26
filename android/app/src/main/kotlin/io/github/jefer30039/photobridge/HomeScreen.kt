@@ -1,0 +1,314 @@
+package io.github.jefer30039.photobridge
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.jefer30039.photobridge.server.DEFAULT_PORT
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+/** Lo que se ve en el centro de la pantalla. */
+enum class Phase { Off, Starting, NoWifi, Pairing, Ready, Receiving, Received, Failed }
+
+private enum class Sheet { Log, Pairing }
+
+@Composable
+fun HomeScreen(app: PhotoBridgeApp) {
+    val context = LocalContext.current
+    val state by app.serverState.collectAsStateWithLifecycle()
+    val code by app.pairing.code.collectAsStateWithLifecycle()
+    val arrival by app.arrivals.current.collectAsStateWithLifecycle()
+    val newest by remember { app.received.observeLatest(1) }.collectAsStateWithLifecycle(emptyList())
+    val remaining by app.livePhotos.remaining.collectAsStateWithLifecycle()
+    val joinProblem by remember { app.received.observeJoinProblem() }.collectAsStateWithLifecycle(null)
+    val options = rememberOptions()
+    var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
+
+    val phase = phase(
+        state,
+        receiving = isReceiving(app),
+        received = arrival != null,
+        paired = remember(code) { app.pairing.isPaired },
+    )
+    val address = (state as? ServerState.On)?.address
+
+    // Sin el permiso el servidor funciona igual; solo no se ve la notificación.
+    val askNotifications = rememberLauncherForActivityResult(RequestPermission()) {
+        ServerService.start(context)
+    }
+    val turnOn = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            ServerService.start(context)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp)) {
+            Text(
+                app.deviceName,
+                Modifier.align(Alignment.Center).padding(horizontal = 64.dp),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            OptionsMenu(
+                options,
+                canPair = address != null,
+                onLog = { sheet = Sheet.Log },
+                onPair = { sheet = Sheet.Pairing },
+                Modifier.align(Alignment.CenterEnd),
+            )
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).widthIn(max = 480.dp).fillMaxWidth().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                StatusIcon(phase)
+                Spacer(Modifier.height(16.dp))
+                ChangingText(title(phase, arrival?.count ?: 0)) {
+                    Text(
+                        it,
+                        Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                        fontSize = 28.sp,
+                        lineHeight = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                ChangingText(detail(phase, state, arrival, newest.firstOrNull()?.receivedAt)) {
+                    Text(
+                        it,
+                        fontSize = 17.sp,
+                        lineHeight = 22.sp,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AnimatedVisibility(phase == Phase.Pairing) {
+                    PairingCode(code, address, Modifier.padding(top = 24.dp))
+                }
+                Column(
+                    Modifier.padding(top = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Note(remaining > 0, R.drawable.ic_motion_photos_on, "Uniendo Live Photos, faltan $remaining. Deja la app abierta.")
+                    Note(joinProblem != null, R.drawable.ic_warning, "Live Photo sin unir: ${joinProblem.orEmpty()}")
+                    Note(options.whileCharging, R.drawable.ic_bolt, "Se enciende sola mientras carga en el Wi-Fi.")
+                    Note(options.onBoot, R.drawable.ic_restart_alt, "Se enciende sola al iniciar la tablet.")
+                }
+            }
+        }
+
+        MainButton(on = state is ServerState.On, onClick = { if (state is ServerState.On) ServerService.stop(context) else turnOn() })
+    }
+
+    when (sheet) {
+        Sheet.Log -> LogSheet(app, onClose = { sheet = null })
+        Sheet.Pairing -> PairingSheet(code, address, onClose = { sheet = null })
+        null -> Unit
+    }
+}
+
+/** Entre un archivo y el siguiente pasa un momento: no se da por terminado hasta que pasan unos segundos. */
+@Composable
+private fun isReceiving(app: PhotoBridgeApp): Boolean {
+    var receiving by remember { mutableStateOf(app.activeUploads.value > 0) }
+    LaunchedEffect(app) {
+        app.activeUploads.map { it > 0 }.distinctUntilChanged().collectLatest { active ->
+            if (!active) delay(5_000)
+            receiving = active
+        }
+    }
+    return receiving
+}
+
+@Composable
+private fun phase(state: ServerState, receiving: Boolean, received: Boolean, paired: Boolean): Phase {
+    // Al encender, la dirección tarda un instante en llegar: no es que falte el Wi-Fi.
+    var waited by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        delay(3_000)
+        waited = true
+    }
+    return when (state) {
+        ServerState.Off -> Phase.Off
+        is ServerState.Failed -> Phase.Failed
+        is ServerState.On -> when {
+            receiving -> Phase.Receiving
+            state.address == null -> if (waited) Phase.NoWifi else Phase.Starting
+            received -> Phase.Received
+            !paired -> Phase.Pairing
+            else -> Phase.Ready
+        }
+    }
+}
+
+private fun title(phase: Phase, count: Int) = when (phase) {
+    Phase.Off -> "Recepción apagada"
+    Phase.Starting -> "Encendiendo…"
+    Phase.NoWifi -> "Sin conexión al Wi-Fi"
+    Phase.Pairing -> "Conecta el iPhone"
+    Phase.Ready -> "Lista para recibir"
+    Phase.Receiving -> "Recibiendo fotos"
+    Phase.Received -> if (count == 1) "Llegó 1 foto o video" else "Llegaron $count fotos y videos"
+    Phase.Failed -> "No se pudo encender"
+}
+
+@Composable
+private fun detail(phase: Phase, state: ServerState, arrival: Arrival?, newestAt: Long?): String {
+    val now = currentMinute()
+    return when (phase) {
+        Phase.Off -> "Enciéndela para que el iPhone pueda enviar."
+        Phase.Starting -> ""
+        Phase.NoWifi -> "Conéctala a la misma red que el iPhone."
+        Phase.Pairing -> "Abre PhotoBridge en el iPhone, elige esta tablet y escribe el código."
+        Phase.Ready -> newestAt?.let { "Última vez: ${timeAgo(it, now)}" } ?: "Todavía no llegó ninguna foto."
+        Phase.Receiving -> arrival?.let { "${it.count} hasta ahora" }.orEmpty()
+        Phase.Received -> "Ya están en la galería."
+        Phase.Failed -> (state as? ServerState.Failed)?.reason.orEmpty()
+    }
+}
+
+/** Para que «hace 5 minutos» no se quede parado con la pantalla abierta. */
+@Composable
+private fun currentMinute(): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    return maxOf(now, System.currentTimeMillis())
+}
+
+@Composable
+private fun ChangingText(text: String, content: @Composable (String) -> Unit) = AnimatedContent(
+    text,
+    transitionSpec = {
+        (fadeIn() + slideInVertically { it / 3 }) togetherWith (fadeOut() + slideOutVertically { -it / 3 })
+    },
+    contentAlignment = Alignment.Center,
+    label = "texto",
+) { content(it) }
+
+@Composable
+fun PairingCode(code: String, address: String?, modifier: Modifier = Modifier) = Column(
+    modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    ChangingText(code) {
+        Text(
+            "${it.take(3)} ${it.drop(3)}",
+            Modifier.semantics { contentDescription = it.toList().joinToString(" ") },
+            fontSize = 52.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
+        )
+    }
+    if (address != null) {
+        Text(
+            "Si no aparece, escribe la dirección $address:$DEFAULT_PORT",
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun Note(visible: Boolean, @DrawableRes icon: Int, text: String) = AnimatedVisibility(visible) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(
+            painterResource(icon), null, Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(text, fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun MainButton(on: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val container by animateColorAsState(if (on) colors.surfaceContainerHigh else colors.primary, label = "botón")
+    val content by animateColorAsState(if (on) colors.onSurface else Color.White, label = "texto del botón")
+    Button(
+        onClick,
+        Modifier.padding(24.dp).widthIn(max = 480.dp).fillMaxWidth().height(56.dp),
+        shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+    ) {
+        ChangingText(if (on) "Apagar" else "Recibir fotos") {
+            Text(it, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}

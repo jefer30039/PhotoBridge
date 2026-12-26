@@ -79,6 +79,7 @@ struct SyncView: View {
                 Button("Liberar espacio", systemImage: "externaldrive.badge.minus") { freeingSpace = true }
                     .disabled(controller.isRunning)
                 Button("Olvidar esta tablet", systemImage: "trash", role: .destructive) { confirmForget = true }
+                Section { Text("Versión \(Self.version)") }
             }
         }
         .sheet(isPresented: $freeingSpace) { FreeSpaceView(controller: controller) }
@@ -91,6 +92,8 @@ struct SyncView: View {
             Text("Las fotos que ya están en la tablet no se borran.")
         }
     }
+
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     private var symbol: String {
         switch controller.phase {
@@ -152,7 +155,7 @@ struct SyncView: View {
             return "iOS no permite enviar sin cargador. Revisa «Actualización en segundo plano» en Ajustes."
         }
         guard let last = controller.lastOnBattery else {
-            return "Sin cargador, cuando iOS lo permita. Deja «Recibir fotos» encendido en la tablet."
+            return "Sin cargador, cuando iOS lo permita. Deja PhotoBridge encendida en la tablet."
         }
         return summary(of: last, "Sin cargador")
     }
