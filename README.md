@@ -14,7 +14,7 @@ Se copian los archivos tal cual, sin recomprimir. Los retratos y las fotos y vid
 1. En la tablet, abre PhotoBridge y enciende «Recibir fotos».
 2. En el iPhone, elige la tablet (o escribe su dirección) y pon el código de 6 dígitos.
 3. Desde ahí, cada vez que abras la app se envía lo nuevo.
-4. Para que se envíe solo, activa «Encender al cargar» en la tablet y deja los dos cargando en el mismo Wi-Fi. iOS elige el momento, casi siempre de noche.
+4. Para que se envíe solo, activa «Encender al cargar» en la tablet y deja los dos cargando en el mismo Wi-Fi. iOS elige el momento, casi siempre de noche. En el menú del iPhone se puede activar también sin cargador; entonces deja «Recibir fotos» encendido.
 5. «Liberar espacio», en el menú del iPhone, borra de él lo que tiene más de un mes y sigue completo en la tablet. Lo que llegó pero ya no está allí se puede incluir aparte, con una advertencia. iOS pide confirmación y, con iCloud Fotos, se borra también de iCloud.
 
 La conexión es HTTP sin cifrar: úsala solo en una red de confianza.

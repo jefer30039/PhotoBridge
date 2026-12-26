@@ -15,6 +15,10 @@ final class SyncController {
         let date: Date
         let sentFiles: Int
         let problem: String?
+
+        static func load(_ key: String) -> AutomaticRun? {
+            UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Self.self, from: $0) }
+        }
     }
 
     enum Phase: Equatable {
@@ -34,8 +38,12 @@ final class SyncController {
     private(set) var lastSync = UserDefaults.standard.object(forKey: "lastSync") as? Date
 
     private(set) var syncsWhileCharging = false
-    private(set) var lastAutomatic = UserDefaults.standard.data(forKey: "lastAutomatic")
-        .flatMap { try? JSONDecoder().decode(AutomaticRun.self, from: $0) }
+    /// Lo que eligió el usuario; `syncsOnBattery`, si además iOS lo aceptó.
+    private(set) var wantsBattery = AutomaticSync.usesBattery
+    private(set) var syncsOnBattery = false
+    /// El último envío automático con el cargador puesto y el último sin él.
+    private(set) var lastAutomatic = AutomaticRun.load("lastAutomatic")
+    private(set) var lastOnBattery = AutomaticRun.load("lastOnBattery")
 
     private let pairings = PairingStore()
     private let state = SyncStateFile()
@@ -62,7 +70,7 @@ final class SyncController {
         pairings.save(tablet, token: result.token)
         token = result.token
         self.tablet = tablet
-        scheduleWhileCharging()
+        scheduleAutomatic()
         start()
     }
 
@@ -75,8 +83,10 @@ final class SyncController {
         phase = .idle
         lastSync = nil
         lastAutomatic = nil
+        lastOnBattery = nil
         UserDefaults.standard.removeObject(forKey: "lastSync")
         UserDefaults.standard.removeObject(forKey: "lastAutomatic")
+        UserDefaults.standard.removeObject(forKey: "lastOnBattery")
     }
 
     // MARK: Sincronización
@@ -88,13 +98,21 @@ final class SyncController {
 
     func start() { start(session: nil) }
 
-    /// Pide a iOS un turno mientras carga. Se renueva cada vez que se usa la app.
-    func scheduleWhileCharging() {
-        syncsWhileCharging = tablet != nil && ChargingSync.schedule()
+    /// Pide a iOS los próximos turnos. Se renuevan cada vez que se usa la app.
+    func scheduleAutomatic() {
+        syncsWhileCharging = tablet != nil && AutomaticSync.charging.schedule()
+        syncsOnBattery = tablet != nil && AutomaticSync.battery.schedule()
     }
 
-    /// iOS dio un turno con el iPhone cargando.
-    func startWhileCharging(_ session: any RunSession) {
+    func setBattery(_ enabled: Bool) {
+        AutomaticSync.usesBattery = enabled
+        wantsBattery = enabled
+        if !enabled { AutomaticSync.battery.cancel() }
+        scheduleAutomatic()
+    }
+
+    /// iOS dio un turno para sincronizar sin abrir la app.
+    func startAutomatically(_ session: any RunSession) {
         let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard running == nil, tablet != nil, token != nil, access == .authorized || access == .limited else {
             return session.finish(success: true)
@@ -108,9 +126,11 @@ final class SyncController {
         expired = false
         sentSoFar = 0
         phase = .connecting
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let onBattery = UIDevice.current.batteryState == .unplugged
         running = Task {
             await sync(tablet, token: token, session: session)
-            if session != nil { recordAutomatic() }
+            if session != nil { recordAutomatic(onBattery: onBattery) }
             running = nil
         }
     }
@@ -141,7 +161,7 @@ final class SyncController {
         return try await SpaceCleaner(scanner: LibraryScanner(), tablet: client).find(takenBefore: date)
     }
 
-    private func recordAutomatic() {
+    private func recordAutomatic(onBattery: Bool) {
         let run: AutomaticRun
         switch phase {
         case .finished(let result): run = AutomaticRun(date: .now, sentFiles: result.sentFiles, problem: nil)
@@ -149,8 +169,8 @@ final class SyncController {
         case .failed(let reason): run = AutomaticRun(date: .now, sentFiles: sentSoFar, problem: reason)
         default: return
         }
-        lastAutomatic = run
-        UserDefaults.standard.set(try? JSONEncoder().encode(run), forKey: "lastAutomatic")
+        if onBattery { lastOnBattery = run } else { lastAutomatic = run }
+        UserDefaults.standard.set(try? JSONEncoder().encode(run), forKey: onBattery ? "lastOnBattery" : "lastAutomatic")
     }
 
     private func sync(_ tablet: PairedTablet, token: String, session given: (any RunSession)?) async {

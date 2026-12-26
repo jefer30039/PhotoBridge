@@ -65,7 +65,8 @@ sim 30 ui "$udid" appearance light
 
 # Al volver a abrirla recuerda la tablet y no reenvía nada.
 unset SIMCTL_CHILD_PB_PAIR
-sim 120 launch --terminate-running-process "$udid" "$bundle"
+# Con el envío sin cargador activado, para ver su texto.
+sim 120 launch --terminate-running-process "$udid" "$bundle" -syncsOnBattery YES
 sleep 15
 sim 120 io "$udid" screenshot "$out/sin-novedades.png"
 # «Liberar espacio» solo busca: borrar pide una confirmación de iOS que simctl no puede tocar.

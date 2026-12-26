@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.4.0"
+    MARKETING_VERSION: "0.5.0"
     CURRENT_PROJECT_VERSION: "1"
 
 packages:
@@ -41,8 +41,8 @@ targets:
           NSAllowsArbitraryLoads: true
         UIBackgroundModes: [processing]
         # «sync» sigue tras salir de la app y su comodín es obligatorio; «charging» corre mientras
-        # carga. SideStore cambia el prefijo junto con el bundle id.
-        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).sync.*", "$(PRODUCT_BUNDLE_IDENTIFIER).charging"]
+        # carga y «battery», si el usuario lo activa, también sin cargador. SideStore cambia el prefijo junto con el bundle id.
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).sync.*", "$(PRODUCT_BUNDLE_IDENTIFIER).charging", "$(PRODUCT_BUNDLE_IDENTIFIER).battery"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.jefer30039.photobridge

@@ -39,12 +39,13 @@ struct SyncView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
 
-            if controller.syncsWhileCharging {
-                Label(chargingText, systemImage: "bolt.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 24)
+            VStack(alignment: .leading, spacing: 8) {
+                if controller.syncsWhileCharging { Label(chargingText, systemImage: "bolt.fill") }
+                if controller.wantsBattery { Label(batteryText, systemImage: "battery.75percent") }
             }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 24)
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .safeAreaInset(edge: .bottom) {
@@ -66,6 +67,12 @@ struct SyncView: View {
             Menu("Opciones", systemImage: "ellipsis") {
                 Button("Revisar todas las fotos", systemImage: "arrow.clockwise", action: controller.checkEverything)
                     .disabled(controller.isRunning)
+                if AutomaticSync.battery.isAvailable {
+                    Toggle(isOn: Binding(get: { controller.wantsBattery }, set: controller.setBattery)) {
+                        Label("Enviar también sin cargador", systemImage: "battery.75percent")
+                        Text("Gasta algo de batería")
+                    }
+                }
                 Button("Liberar espacio", systemImage: "externaldrive.badge.minus") { freeingSpace = true }
                     .disabled(controller.isRunning)
                 Button("Olvidar esta tablet", systemImage: "trash", role: .destructive) { confirmForget = true }
@@ -134,9 +141,23 @@ struct SyncView: View {
         guard let last = controller.lastAutomatic else {
             return "También se envía solo mientras el iPhone carga, casi siempre de noche."
         }
+        return summary(of: last, "Mientras cargaba")
+    }
+
+    private var batteryText: String {
+        guard controller.syncsOnBattery else {
+            return "iOS no permite enviar sin cargador. Revisa «Actualización en segundo plano» en Ajustes."
+        }
+        guard let last = controller.lastOnBattery else {
+            return "Sin cargador, cuando iOS lo permita. Deja «Recibir fotos» encendido en la tablet."
+        }
+        return summary(of: last, "Sin cargador")
+    }
+
+    private func summary(of last: SyncController.AutomaticRun, _ situation: String) -> String {
         let when = last.date.formatted(.relative(presentation: .named))
-        if let problem = last.problem { return "Mientras cargaba, \(when): \(problem)" }
-        return "Mientras cargaba, \(when): \(last.sentFiles == 0 ? "nada nuevo" : files(last.sentFiles))."
+        if let problem = last.problem { return "\(situation), \(when): \(problem)" }
+        return "\(situation), \(when): \(last.sentFiles == 0 ? "nada nuevo" : files(last.sentFiles))."
     }
 
     private func files(_ count: Int) -> String { count == 1 ? "1 archivo" : "\(count) archivos" }

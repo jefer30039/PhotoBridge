@@ -7,7 +7,7 @@ struct PhotoBridgeApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        ChargingSync.register { SyncController.shared.startWhileCharging($0) }
+        AutomaticSync.register { SyncController.shared.startAutomatically($0) }
     }
 
     var body: some Scene {
@@ -23,7 +23,7 @@ struct PhotoBridgeApp: App {
             .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active {
                     controller.startIfDue()
-                    controller.scheduleWhileCharging()
+                    controller.scheduleAutomatic()
                 }
             }
         }
