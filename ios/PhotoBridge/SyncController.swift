@@ -279,6 +279,7 @@ final class SyncController {
     /// Para la prueba automática en el simulador: `PB_PAIR=127.0.0.1:8765:123456`.
     func pairFromEnvironment() async {
         #if DEBUG
+        guard ProcessInfo.processInfo.environment["PB_SHORTCUT"] == nil else { return }
         await addEditedPhotoFromEnvironment()
         guard tablet == nil, let value = ProcessInfo.processInfo.environment["PB_PAIR"] else { return }
         let parts = value.split(separator: ":").map(String.init)
@@ -295,6 +296,7 @@ final class SyncController {
     /// Lo mismo que hace la acción de Atajos: `PB_SHORTCUT=<segundos de límite>`.
     func shortcutFromEnvironment() async {
         guard let value = ProcessInfo.processInfo.environment["PB_SHORTCUT"], let seconds = Double(value) else { return }
+        await addEditedPhotoFromEnvironment()
         let answer = await syncFromShortcut(limit: .seconds(seconds)) { _ in }
         FileHandle.standardError.write(Data("PB_SHORTCUT: \(answer)\n".utf8))
     }
