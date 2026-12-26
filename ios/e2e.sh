@@ -71,13 +71,20 @@ sleep 15
 sim 120 io "$udid" screenshot "$out/sin-novedades.png"
 # Lo que hace la acción de Atajos, sin la app abierta por el usuario: una foto nueva tiene que llegar.
 # La crea la app: a estas alturas «simctl addmedia» a veces se cuelga.
-SIMCTL_CHILD_PB_EDITED="$original:$seen" SIMCTL_CHILD_PB_SHORTCUT=25 sim 120 launch --terminate-running-process --stderr="$out/atajo.log" "$udid" "$bundle"
-for _ in $(seq 40); do grep -q PB_SHORTCUT "$out/atajo.log" && break; sleep 1; done
+SIMCTL_CHILD_PB_EDITED="$original:$seen" SIMCTL_CHILD_PB_SHORTCUT=1 sim 120 launch --terminate-running-process --stderr="$out/atajo.log" "$udid" "$bundle"
+for _ in $(seq 40); do grep -q "PB_SHORTCUT: .*\.$" "$out/atajo.log" && break; sleep 1; done
 grep PB_ "$out/atajo.log" || true
 sim 120 io "$udid" screenshot "$out/atajo.png"
 grep -q "PB_SHORTCUT: 1 archivo enviado\.$" "$out/atajo.log" || { echo "::error::el atajo no envió la foto nueva"; exit 1; }
+grep -q "PB_SHORTCUT: pide más tiempo$" "$out/atajo.log" || { echo "::error::el atajo no pidió más tiempo para enviar"; exit 1; }
 [ "$(received)" = "$((last + 1))" ] || { echo "::error::el atajo envió de más o de menos"; exit 1; }
 last=$(received)
+# Sin nada nuevo no pide más tiempo: así iOS no muestra la tarjeta de progreso.
+SIMCTL_CHILD_PB_SHORTCUT=1 sim 120 launch --terminate-running-process --stderr="$out/atajo-sin-nada.log" "$udid" "$bundle"
+for _ in $(seq 40); do grep -q "PB_SHORTCUT: .*\.$" "$out/atajo-sin-nada.log" && break; sleep 1; done
+grep PB_ "$out/atajo-sin-nada.log" || true
+grep -q "PB_SHORTCUT: 0 archivos enviados\.$" "$out/atajo-sin-nada.log" || { echo "::error::el atajo sin nada nuevo no terminó bien"; exit 1; }
+! grep -q "pide más tiempo" "$out/atajo-sin-nada.log" || { echo "::error::el atajo pidió más tiempo sin nada que enviar"; exit 1; }
 
 # «Liberar espacio» solo busca: borrar pide una confirmación de iOS que simctl no puede tocar.
 SIMCTL_CHILD_PB_FREE=1 sim 120 launch --terminate-running-process "$udid" "$bundle"

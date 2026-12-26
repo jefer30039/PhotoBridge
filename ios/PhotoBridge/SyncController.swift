@@ -123,29 +123,24 @@ final class SyncController {
         start(session: session)
     }
 
-    /// Desde Atajos. Espera a que termine y dice cómo fue.
-    func syncFromShortcut(
-        limit: Duration?, onProgress: @escaping @MainActor (SyncProgress) -> Void
-    ) async -> String {
+    /// Desde Atajos. Espera a que termine y dice cómo fue. Solo pide más tiempo si hay algo que
+    /// enviar: iOS lo acompaña de una tarjeta en la pantalla.
+    func syncFromShortcut(moreTime: ShortcutSession.MoreTime?) async -> String {
         guard running == nil else { return "Ya se estaba sincronizando." }
         guard tablet != nil, token != nil else { return "Abre PhotoBridge y conecta la tablet." }
         let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard access == .authorized || access == .limited else { return SyncError.photosDenied.localizedDescription }
 
-        let session = ShortcutSession(onProgress: onProgress)
+        let began = Date.now
+        let session = ShortcutSession()
         start(session: session, fromShortcut: true)
-        let timer = Task {
-            guard let limit else { return }
-            try await Task.sleep(for: limit)
-            session.expire()
+        guard let work = running else { return "No se sincronizó." }
+        if let moreTime, await session.needsMoreTime() {
+            // Si iOS no lo da, se sigue con los segundos que queden.
+            try? await moreTime(session, work)
         }
-        defer { timer.cancel() }
-        await withTaskCancellationHandler {
-            await running?.value
-        } onCancel: {
-            Task { @MainActor in session.expire() }
-        }
-        guard let run = lastShortcut else { return "No se sincronizó." }
+        await session.wait(for: work)
+        guard let run = lastShortcut, run.date >= began else { return "No se sincronizó." }
         let sent = run.sentFiles == 1 ? "1 archivo enviado" : "\(run.sentFiles) archivos enviados"
         return run.problem.map { "\(sent). \($0)" } ?? "\(sent)."
     }
@@ -293,11 +288,15 @@ final class SyncController {
     }
 
     #if DEBUG
-    /// Lo mismo que hace la acción de Atajos: `PB_SHORTCUT=<segundos de límite>`.
+    /// Lo mismo que hace la acción de Atajos: `PB_SHORTCUT=1`.
     func shortcutFromEnvironment() async {
-        guard let value = ProcessInfo.processInfo.environment["PB_SHORTCUT"], let seconds = Double(value) else { return }
+        guard ProcessInfo.processInfo.environment["PB_SHORTCUT"] != nil else { return }
         await addEditedPhotoFromEnvironment()
-        let answer = await syncFromShortcut(limit: .seconds(seconds)) { _ in }
+        let answer = await syncFromShortcut { session, work in
+            FileHandle.standardError.write(Data("PB_SHORTCUT: pide más tiempo\n".utf8))
+            await session.extend { _ in }
+            await session.wait(for: work)
+        }
         FileHandle.standardError.write(Data("PB_SHORTCUT: \(answer)\n".utf8))
     }
 
