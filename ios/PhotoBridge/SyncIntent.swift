@@ -11,12 +11,11 @@ struct SyncIntent: AppIntent, ProgressReportingIntent {
 
     /// No falla si la tablet no está: una automatización avisaría cada vez que se llega a casa con
     /// ella apagada. El resultado se devuelve como texto y queda anotado en la app.
-    @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         progress.totalUnitCount = 1000
         progress.localizedDescription = "Enviando fotos"
         if #available(iOS 27, *) {
-            return .result(value: try await performBackgroundTask { @MainActor in await sync(limit: nil) })
+            return .result(value: try await performBackgroundTask { await sync(limit: nil) })
         }
         // iOS corta a los 30 segundos: se para antes, para que quede anotado.
         return .result(value: await sync(limit: .seconds(25)))
