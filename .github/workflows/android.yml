@@ -98,6 +98,7 @@ jobs:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
+          profile: pixel_6
           working-directory: android
           script: bash app/screens-test.sh app/build/outputs/apk/debug/app-debug.apk build/pantalla
       - uses: actions/upload-artifact@v7

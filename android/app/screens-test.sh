@@ -9,18 +9,17 @@ photos="$(cd "$(dirname "$0")/../../ios" && pwd)"
 
 shot() { sleep 1; adb exec-out screencap -p > "$out/$1.png"; }
 upload() { # archivo, nombre y límite de velocidad
-  local key; key=$(printf 'prueba/%s' "$2" | base64 -w0 | tr '+/' '-_' | tr -d '=')
+  local key; key=$(printf '%s/L0/001/%s' "$2" "$2" | base64 -w0 | tr '+/' '-_' | tr -d '=')
   curl -sf --limit-rate "${3:-100M}" -T "$1" -H "Authorization: Bearer $token" -H "X-Filename: $2" \
     -H "X-Sha256: $(sha256sum "$1" | cut -d' ' -f1)" "$base/files/$key" >/dev/null || fail "no se pudo enviar $2"
 }
 
-adb shell wm size 1080x2340; adb shell wm density 420
 adb shell cmd uimode night no
 adb install -r "$apk"
 adb shell pm grant $package android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 open_app
 see "Recepción apagada"; shot 01-apagada
-adb shell screenrecord --time-limit 60 --bit-rate 4000000 /sdcard/video.mp4 & video=$!
+adb shell screenrecord --time-limit 50 --bit-rate 4000000 /sdcard/video.mp4 & video=$!
 
 tap "Recibir fotos$"
 see "Conecta el iPhone"; shot 02-codigo
@@ -40,9 +39,25 @@ see "Llegaron 3 fotos y videos"; shot 05-recibidas
 wait $video || true
 adb pull /sdcard/video.mp4 "$out/video.mp4" >/dev/null || true
 
+# El cristal: el menú se abre desde el botón, y el interruptor cambia una sola vez al tocar la fila o él mismo.
+starts_on_boot() { adb shell run-as $package cat shared_prefs/autostart.xml 2>/dev/null | grep -q 'onBoot" value="true"'; }
+adb shell screenrecord --time-limit 25 --bit-rate 6000000 /sdcard/menu.mp4 & video=$!
+sleep 2
+tap "Opciones$"; see "Encender al iniciar la tablet"; read -r _ y _ <<< "$node"
+width=$(adb shell wm size | tail -1 | sed 's/.* //; s/x.*//'); dp=$(adb shell wm density | tail -1 | tr -dc 0-9)
+x=$((width - 64 * dp / 160)) # Márgenes y mitad del interruptor.
+tap "Encender al iniciar la tablet"; sleep 2; starts_on_boot || fail "la fila no lo activó"
+adb shell input tap $x "$y"; sleep 2; ! starts_on_boot || fail "tocar el interruptor no lo desactivó"
+adb shell input swipe $x "$y" $x "$y" 3000 & sleep 1.5; adb exec-out screencap -p > "$out/06-interruptor.png"; wait $!
+sleep 1; starts_on_boot || fail "mantenerlo pulsado no lo activó al soltar"
+adb shell input swipe $x "$y" $((x - 40 * dp / 160)) "$y" 600; sleep 2; ! starts_on_boot || fail "arrastrarlo no lo desactivó"
+adb shell input keyevent BACK
+wait $video || true
+adb pull /sdcard/menu.mp4 "$out/menu.mp4" >/dev/null || true
+
 tap "Opciones$"; see "Versión $(sed -n 's/^MARKETING_VERSION = //p' "$photos/../version.xcconfig")$"; shot 06-menu
 tap "Registro$"; see "3 archivos recibidos"; see "Hoy$"; see "IMG_0003.MOV"; shot 07-registro
-adb shell input keyevent BACK; sleep 1
+tap "Cerrar$"; sleep 1
 tap "Opciones$"; tap "Conectar un iPhone"; see "\d( \d){5}$"; shot 08-conectar-otro
 adb shell input keyevent BACK; sleep 1
 
@@ -55,7 +70,7 @@ adb shell svc wifi enable; see "(Llegaron|Lista)"
 adb shell cmd uimode night no
 adb shell wm size 2560x1600; adb shell wm density 320; sleep 3
 shot 12-tablet
-adb shell wm size 1080x2340; adb shell wm density 420; sleep 2
+adb shell wm size reset; adb shell wm density reset; sleep 2
 # Letra grande: nada debe quedar cortado.
 adb shell settings put system font_scale 1.5; sleep 2; shot 13-letra-grande
 tap "Opciones$"; shot 14-letra-grande-menu; adb shell input keyevent BACK

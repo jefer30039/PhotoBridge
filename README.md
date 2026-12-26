@@ -37,3 +37,7 @@ iOS se compila en GitHub Actions, sin Mac. El `.ipa` sale sin firmar y se instal
 ```sh
 gh workflow run ios.yml --ref main -f ipa=true
 ```
+
+## Créditos
+
+El cristal de la app de Android usa [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass), de Kyant, y adapta sus ejemplos (Apache 2.0). Los iconos son [Material Symbols](https://github.com/google/material-design-icons), de Google (Apache 2.0).

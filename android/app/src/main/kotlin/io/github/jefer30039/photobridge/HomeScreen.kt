@@ -13,24 +13,23 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,10 +43,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -58,6 +59,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.jefer30039.photobridge.server.DEFAULT_PORT
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -101,60 +105,30 @@ fun HomeScreen(app: PhotoBridgeApp) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp)) {
-            Text(
-                app.deviceName,
-                Modifier.align(Alignment.Center).padding(horizontal = 64.dp),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            OptionsMenu(
-                options,
-                canPair = address != null,
-                onLog = { sheet = Sheet.Log },
-                onPair = { sheet = Sheet.Pairing },
-                Modifier.align(Alignment.CenterEnd),
-            )
-        }
+    val background = MaterialTheme.colorScheme.background
+    val backdrop = rememberLayerBackdrop()
+    val insets = WindowInsets.safeDrawing.asPaddingValues()
+    val top = insets.calculateTopPadding()
+    val bottom = insets.calculateBottomPadding()
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val behindMenu = if (menuOpen) Modifier.clearAndSetSemantics {} else Modifier
 
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize()) {
+        // Lo que se ve a través del cristal: pasa por debajo de los botones.
+        Box(behindMenu.fillMaxSize().layerBackdrop(backdrop).background(background)) {
             Column(
-                Modifier.verticalScroll(rememberScrollState()).widthIn(max = 480.dp).fillMaxWidth().padding(24.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(top = top + 72.dp, bottom = bottom + 104.dp)
+                    .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                StatusIcon(phase)
-                Spacer(Modifier.height(16.dp))
-                ChangingText(title(phase, arrival?.count ?: 0)) {
-                    Text(
-                        it,
-                        Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
-                        fontSize = 28.sp,
-                        lineHeight = 34.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                ChangingText(detail(phase, state, arrival, newest.firstOrNull()?.receivedAt)) {
-                    Text(
-                        it,
-                        fontSize = 17.sp,
-                        lineHeight = 22.sp,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Status(phase, state, arrival, newest.firstOrNull()?.receivedAt)
                 AnimatedVisibility(phase == Phase.Pairing) {
                     PairingCode(code, address, Modifier.padding(top = 24.dp))
                 }
                 Column(
-                    Modifier.padding(top = 32.dp),
+                    Modifier.padding(top = 32.dp).widthIn(max = 480.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Note(remaining > 0, R.drawable.ic_motion_photos_on, "Uniendo Live Photos, faltan $remaining. Deja la app abierta.")
@@ -163,15 +137,68 @@ fun HomeScreen(app: PhotoBridgeApp) {
                     Note(options.onBoot, R.drawable.ic_restart_alt, "Se enciende sola al iniciar la tablet.")
                 }
             }
+            // Lo que se desplaza se desvanece antes de llegar al título.
+            Box(
+                Modifier.fillMaxWidth().height(top + 72.dp)
+                    .background(Brush.verticalGradient(0.7f to background, 1f to background.copy(alpha = 0f))),
+            )
+            Text(
+                app.deviceName,
+                Modifier.align(Alignment.TopCenter).padding(top = top + 24.dp).padding(horizontal = 80.dp),
+                fontSize = 17.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
-        MainButton(on = state is ServerState.On, onClick = { if (state is ServerState.On) ServerService.stop(context) else turnOn() })
+        MainButton(
+            on = state is ServerState.On,
+            backdrop,
+            behindMenu.align(Alignment.BottomCenter).padding(24.dp).padding(bottom = bottom),
+        ) { if (state is ServerState.On) ServerService.stop(context) else turnOn() }
+
+        OptionsMenu(
+            menuOpen, { menuOpen = it }, options, backdrop,
+            canPair = address != null,
+            onLog = { sheet = Sheet.Log },
+            onPair = { sheet = Sheet.Pairing },
+            insets,
+        )
     }
 
     when (sheet) {
         Sheet.Log -> LogSheet(app, onClose = { sheet = null })
         Sheet.Pairing -> PairingSheet(code, address, onClose = { sheet = null })
         null -> Unit
+    }
+}
+
+@Composable
+private fun Status(phase: Phase, state: ServerState, arrival: Arrival?, newestAt: Long?) {
+    StatusIcon(phase)
+    Spacer(Modifier.height(16.dp))
+    ChangingText(title(phase, arrival?.count ?: 0)) {
+        Text(
+            it,
+            Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+            fontSize = 28.sp,
+            lineHeight = 34.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    ChangingText(detail(phase, state, arrival, newestAt)) {
+        Text(
+            it,
+            Modifier.widthIn(max = 480.dp),
+            fontSize = 17.sp,
+            lineHeight = 22.sp,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -230,7 +257,7 @@ private fun detail(phase: Phase, state: ServerState, arrival: Arrival?, newestAt
         Phase.Pairing -> "Abre PhotoBridge en el iPhone, elige esta tablet y escribe el código."
         Phase.Ready -> newestAt?.let { "Última vez: ${timeAgo(it, now)}" } ?: "Todavía no llegó ninguna foto."
         Phase.Receiving -> arrival?.let { "${it.count} hasta ahora" }.orEmpty()
-        Phase.Received -> "Ya están en la galería."
+        Phase.Received -> if (arrival?.count == 1) "Ya está en la galería." else "Ya están en la galería."
         Phase.Failed -> (state as? ServerState.Failed)?.reason.orEmpty()
     }
 }
@@ -297,18 +324,13 @@ private fun Note(visible: Boolean, @DrawableRes icon: Int, text: String) = Anima
 }
 
 @Composable
-private fun MainButton(on: Boolean, onClick: () -> Unit) {
+private fun MainButton(on: Boolean, backdrop: Backdrop, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val container by animateColorAsState(if (on) colors.surfaceContainerHigh else colors.primary, label = "botón")
+    val surface by animateColorAsState(if (on) glassColor() else colors.primary.copy(alpha = 0.92f), label = "botón")
     val content by animateColorAsState(if (on) colors.onSurface else Color.White, label = "texto del botón")
-    Button(
-        onClick,
-        Modifier.padding(24.dp).widthIn(max = 480.dp).fillMaxWidth().height(56.dp),
-        shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
-    ) {
+    GlassButton(onClick, backdrop, { surface }, modifier.widthIn(max = 480.dp).fillMaxWidth().height(56.dp)) {
         ChangingText(if (on) "Apagar" else "Recibir fotos") {
-            Text(it, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(it, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = content)
         }
     }
 }
