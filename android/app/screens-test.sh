@@ -46,11 +46,12 @@ sleep 2
 tap "Opciones$"; see "Encender al iniciar la tablet"; read -r _ y _ <<< "$node"
 width=$(adb shell wm size | tail -1 | sed 's/.* //; s/x.*//'); dp=$(adb shell wm density | tail -1 | tr -dc 0-9)
 x=$((width - 64 * dp / 160)) # Márgenes y mitad del interruptor.
+knob=$((y + 18 * dp / 160))  # Está a la altura del centro de la fila, no del título.
 tap "Encender al iniciar la tablet"; sleep 2; starts_on_boot || fail "la fila no lo activó"
-adb shell input tap $x "$y"; sleep 2; ! starts_on_boot || fail "tocar el interruptor no lo desactivó"
-adb shell input swipe $x "$y" $x "$y" 3000 & sleep 1.5; adb exec-out screencap -p > "$out/06-interruptor.png"; wait $!
+adb shell input tap $x "$knob"; sleep 2; ! starts_on_boot || fail "tocar el interruptor no lo desactivó"
+adb shell input swipe $x "$knob" $x "$knob" 3000 & sleep 1.5; adb exec-out screencap -p > "$out/06-interruptor.png"; wait $!
 sleep 1; starts_on_boot || fail "mantenerlo pulsado no lo activó al soltar"
-adb shell input swipe $x "$y" $((x - 40 * dp / 160)) "$y" 600; sleep 2; ! starts_on_boot || fail "arrastrarlo no lo desactivó"
+adb shell input swipe $x "$knob" $((x - 40 * dp / 160)) "$knob" 600; sleep 2; ! starts_on_boot || fail "arrastrarlo no lo desactivó"
 adb shell input keyevent BACK
 wait $video || true
 adb pull /sdcard/menu.mp4 "$out/menu.mp4" >/dev/null || true

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,7 +57,8 @@ fun LogSheet(app: PhotoBridgeApp, onClose: () -> Unit) {
     val days = remember(latest) { latest.groupBy { dayOf(it.receivedAt) } }
 
     GlassSheet(onClose) { behind ->
-        LazyColumn(behind.fillMaxWidth(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+        // Toda la altura desde el principio: la lista tarda un instante en cargar.
+        LazyColumn(behind.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
             item {
                 SheetTitle("Registro")
                 Text(

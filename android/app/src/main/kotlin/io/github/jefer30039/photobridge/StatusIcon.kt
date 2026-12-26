@@ -94,7 +94,10 @@ private fun Waves(color: Color) {
     }
 }
 
-/** Una flecha que entra por arriba, se detiene un momento en el centro y sale por abajo. */
+/**
+ * Una flecha que sale por abajo, vuelve a entrar por arriba y se detiene un momento. Empieza y acaba
+ * en el centro: ahí se queda con las animaciones desactivadas.
+ */
 @Composable
 private fun FallingArrow(color: Color) {
     val time by rememberInfiniteTransition(label = "flecha")
@@ -104,9 +107,9 @@ private fun FallingArrow(color: Color) {
         drawCircle(color, (size.minDimension - width) / 2, style = Stroke(width))
         val ring = Path().apply { addOval(Rect(center, size.minDimension / 2 - width)) }
         val travel = size.height * when {
-            time < 0.35f -> Arriving.transform(time / 0.35f) - 1
-            time < 0.65f -> 0f
-            else -> Leaving.transform((time - 0.65f) / 0.35f)
+            time < 0.15f || time > 0.85f -> 0f
+            time < 0.5f -> Leaving.transform((time - 0.15f) / 0.35f)
+            else -> Arriving.transform((time - 0.5f) / 0.35f) - 1
         }
         clipPath(ring) {
             val middle = center + Offset(0f, travel)

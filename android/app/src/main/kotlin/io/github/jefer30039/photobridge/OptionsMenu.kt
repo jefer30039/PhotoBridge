@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -223,7 +224,8 @@ private fun Toggle(
 
 @Composable
 private fun Item(@DrawableRes icon: Int, modifier: Modifier, content: @Composable RowScope.() -> Unit) = Row(
-    modifier.heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+    Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(20.dp)).then(modifier)
+        .heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(16.dp),
 ) {
