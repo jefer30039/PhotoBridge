@@ -120,6 +120,7 @@ private fun HomeScreen(app: PhotoBridgeApp) {
         ) {
             item { ServerSwitch(state, toggle) }
             item { AutoStartSwitch() }
+            item { BootSwitch() }
             if (state is ServerState.On) item { PairingCard(code) }
             item {
                 Text(
@@ -187,28 +188,57 @@ private fun AutoStartSwitch() {
         if (!denied) apply(true)
     }
 
+    OptionSwitch(
+        title = "Encender al cargar",
+        detail = if (denied) "Android necesita ese permiso para encenderla con la app cerrada."
+        else "Recibe fotos sola mientras está enchufada y en el Wi-Fi.",
+        enabled = enabled,
+        isError = denied,
+    ) { on ->
+        denied = false
+        if (!on || allowed()) {
+            apply(on)
+        } else {
+            @SuppressLint("BatteryLife") // No va a Google Play, y sin esto no funciona.
+            val request = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri(),
+            )
+            askException.launch(request)
+        }
+    }
+}
+
+@Composable
+private fun BootSwitch() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(AutoStart.isOnBoot(context)) }
+    // Xiaomi no avisa del inicio a las apps sin ese permiso, y no hay forma de saber si lo tienen.
+    val xiaomi = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
+    OptionSwitch(
+        title = "Encender al iniciar la tablet",
+        detail = "Queda encendida hasta que la apagues." +
+            if (xiaomi) " En Xiaomi, permite también su inicio automático en los ajustes." else "",
+        enabled = enabled,
+    ) { on ->
+        AutoStart.setOnBoot(context, on)
+        enabled = on
+    }
+}
+
+@Composable
+private fun OptionSwitch(
+    title: String, detail: String, enabled: Boolean, isError: Boolean = false, onToggle: (Boolean) -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().toggleable(value = enabled, role = Role.Switch) { on ->
-            denied = false
-            if (!on || allowed()) {
-                apply(on)
-            } else {
-                @SuppressLint("BatteryLife") // No va a Google Play, y sin esto no funciona.
-                val request = Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri(),
-                )
-                askException.launch(request)
-            }
-        },
+        Modifier.fillMaxWidth().toggleable(value = enabled, role = Role.Switch, onValueChange = onToggle),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Text("Encender al cargar", style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
-                if (denied) "Android necesita ese permiso para encenderla con la app cerrada."
-                else "Recibe fotos sola mientras está enchufada y en el Wi-Fi.",
+                detail,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (denied) MaterialTheme.colorScheme.error
+                color = if (isError) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

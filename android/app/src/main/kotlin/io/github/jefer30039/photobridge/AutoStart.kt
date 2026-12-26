@@ -4,8 +4,10 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import androidx.core.content.edit
 
@@ -20,6 +22,7 @@ object AutoStart {
     private const val SNOOZE_MILLIS = 12 * 60 * 60 * 1000L
     private const val ENABLED = "enabled"
     private const val SNOOZED_UNTIL = "snoozedUntil"
+    private const val ON_BOOT = "onBoot"
 
     private fun preferences(context: Context) = context.getSharedPreferences("autostart", Context.MODE_PRIVATE)
 
@@ -42,6 +45,11 @@ object AutoStart {
         )
     }
 
+    /** Encender el servidor al iniciar la tablet, y dejarlo encendido. */
+    fun isOnBoot(context: Context) = preferences(context).getBoolean(ON_BOOT, false)
+
+    fun setOnBoot(context: Context, enabled: Boolean) = preferences(context).edit { putBoolean(ON_BOOT, enabled) }
+
     /** Si alguien lo apaga a mano, que no se vuelva a encender a los 15 minutos. */
     fun snooze(context: Context) = preferences(context).edit {
         putLong(SNOOZED_UNTIL, System.currentTimeMillis() + SNOOZE_MILLIS)
@@ -51,6 +59,18 @@ object AutoStart {
 
     fun isSnoozed(context: Context) =
         System.currentTimeMillis() < preferences(context).getLong(SNOOZED_UNTIL, 0)
+}
+
+/** Android avisa cuando se desbloquea la tablet por primera vez después de encenderla. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED || !AutoStart.isOnBoot(context)) return
+        try {
+            ServerService.start(context)
+        } catch (e: IllegalStateException) {
+            Log.w("PhotoBridge", "Android no dejó encender el servidor al iniciar", e)
+        }
+    }
 }
 
 class AutoStartJob : JobService() {

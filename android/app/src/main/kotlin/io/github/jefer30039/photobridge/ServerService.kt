@@ -131,7 +131,8 @@ class ServerService : LifecycleService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        automatic = intent?.getBooleanExtra(EXTRA_AUTOMATIC, false) ?: false
+        // Si ya la encendió alguien, o el inicio de la tablet, el cargador no la vuelve automática.
+        automatic = (automatic || starting == null) && intent?.getBooleanExtra(EXTRA_AUTOMATIC, false) == true
         try {
             ServiceCompat.startForeground(
                 this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
