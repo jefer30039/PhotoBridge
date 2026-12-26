@@ -145,6 +145,8 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/PhotoBridge.app Payload/
           plutil -p Payload/PhotoBridge.app/Info.plist
+          # Sin esto, la acción no aparece en Atajos.
+          grep -q SyncIntent Payload/PhotoBridge.app/Metadata.appintents/extract.actionsdata
           # SideStore exige que el archivo se llame como el bundle id.
           zip -qry "$BUNDLE_ID.ipa" Payload
       - uses: actions/upload-artifact@v7

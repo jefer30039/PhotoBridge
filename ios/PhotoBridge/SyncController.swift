@@ -44,6 +44,7 @@ final class SyncController {
     /// El último envío automático con el cargador puesto y el último sin él.
     private(set) var lastAutomatic = AutomaticRun.load("lastAutomatic")
     private(set) var lastOnBattery = AutomaticRun.load("lastOnBattery")
+    private(set) var lastShortcut = AutomaticRun.load("lastShortcut")
 
     private let pairings = PairingStore()
     private let state = SyncStateFile()
@@ -84,9 +85,11 @@ final class SyncController {
         lastSync = nil
         lastAutomatic = nil
         lastOnBattery = nil
+        lastShortcut = nil
         UserDefaults.standard.removeObject(forKey: "lastSync")
         UserDefaults.standard.removeObject(forKey: "lastAutomatic")
         UserDefaults.standard.removeObject(forKey: "lastOnBattery")
+        UserDefaults.standard.removeObject(forKey: "lastShortcut")
     }
 
     // MARK: Sincronización
@@ -120,7 +123,34 @@ final class SyncController {
         start(session: session)
     }
 
-    private func start(session: (any RunSession)?) {
+    /// Desde Atajos. Espera a que termine y dice cómo fue.
+    func syncFromShortcut(
+        limit: Duration?, onProgress: @escaping @MainActor (SyncProgress) -> Void
+    ) async -> String {
+        guard running == nil else { return "Ya se estaba sincronizando." }
+        guard tablet != nil, token != nil else { return "Abre PhotoBridge y conecta la tablet." }
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard access == .authorized || access == .limited else { return SyncError.photosDenied.localizedDescription }
+
+        let session = ShortcutSession(onProgress: onProgress)
+        start(session: session, fromShortcut: true)
+        let timer = Task {
+            guard let limit else { return }
+            try await Task.sleep(for: limit)
+            session.expire()
+        }
+        defer { timer.cancel() }
+        await withTaskCancellationHandler {
+            await running?.value
+        } onCancel: {
+            Task { @MainActor in session.expire() }
+        }
+        guard let run = lastShortcut else { return "No se sincronizó." }
+        let sent = run.sentFiles == 1 ? "1 archivo enviado" : "\(run.sentFiles) archivos enviados"
+        return run.problem.map { "\(sent). \($0)" } ?? "\(sent)."
+    }
+
+    private func start(session: (any RunSession)?, fromShortcut: Bool = false) {
         guard running == nil, let tablet, let token else { return }
         lastAttempt = .now
         expired = false
@@ -130,7 +160,11 @@ final class SyncController {
         let onBattery = UIDevice.current.batteryState == .unplugged
         running = Task {
             await sync(tablet, token: token, session: session)
-            if session != nil { recordAutomatic(onBattery: onBattery) }
+            if fromShortcut {
+                record("lastShortcut", in: \.lastShortcut)
+            } else if session != nil {
+                if onBattery { record("lastOnBattery", in: \.lastOnBattery) } else { record("lastAutomatic", in: \.lastAutomatic) }
+            }
             running = nil
         }
     }
@@ -161,16 +195,16 @@ final class SyncController {
         return try await SpaceCleaner(scanner: LibraryScanner(), tablet: client).find(takenBefore: date)
     }
 
-    private func recordAutomatic(onBattery: Bool) {
+    private func record(_ key: String, in property: ReferenceWritableKeyPath<SyncController, AutomaticRun?>) {
         let run: AutomaticRun
         switch phase {
         case .finished(let result): run = AutomaticRun(date: .now, sentFiles: result.sentFiles, problem: nil)
-        case .interrupted: run = AutomaticRun(date: .now, sentFiles: sentSoFar, problem: "iOS lo cortó antes de terminar.")
+        case .interrupted: run = AutomaticRun(date: .now, sentFiles: sentSoFar, problem: "Se cortó antes de terminar. Sigue en el próximo envío.")
         case .failed(let reason): run = AutomaticRun(date: .now, sentFiles: sentSoFar, problem: reason)
         default: return
         }
-        if onBattery { lastOnBattery = run } else { lastAutomatic = run }
-        UserDefaults.standard.set(try? JSONEncoder().encode(run), forKey: onBattery ? "lastOnBattery" : "lastAutomatic")
+        self[keyPath: property] = run
+        UserDefaults.standard.set(try? JSONEncoder().encode(run), forKey: key)
     }
 
     private func sync(_ tablet: PairedTablet, token: String, session given: (any RunSession)?) async {
@@ -258,6 +292,13 @@ final class SyncController {
     }
 
     #if DEBUG
+    /// Lo mismo que hace la acción de Atajos: `PB_SHORTCUT=<segundos de límite>`.
+    func shortcutFromEnvironment() async {
+        guard let value = ProcessInfo.processInfo.environment["PB_SHORTCUT"], let seconds = Double(value) else { return }
+        let answer = await syncFromShortcut(limit: .seconds(seconds)) { _ in }
+        FileHandle.standardError.write(Data("PB_SHORTCUT: \(answer)\n".utf8))
+    }
+
     /// Crea una foto y la edita, como haría un editor: `PB_EDITED=original.jpg:como-se-ve.jpg`.
     private func addEditedPhotoFromEnvironment() async {
         guard let value = ProcessInfo.processInfo.environment["PB_EDITED"] else { return }

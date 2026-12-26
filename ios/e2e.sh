@@ -69,6 +69,16 @@ unset SIMCTL_CHILD_PB_PAIR
 sim 120 launch --terminate-running-process "$udid" "$bundle" -syncsOnBattery YES
 sleep 15
 sim 120 io "$udid" screenshot "$out/sin-novedades.png"
+# Lo que hace la acción de Atajos, sin la app abierta por el usuario: una foto nueva tiene que llegar.
+sim 90 addmedia "$udid" "$original"
+SIMCTL_CHILD_PB_SHORTCUT=25 sim 120 launch --terminate-running-process --stderr="$out/atajo.log" "$udid" "$bundle"
+for _ in $(seq 40); do grep -q PB_SHORTCUT "$out/atajo.log" && break; sleep 1; done
+grep PB_SHORTCUT "$out/atajo.log" || true
+sim 120 io "$udid" screenshot "$out/atajo.png"
+grep -q "PB_SHORTCUT: 1 archivo enviado\.$" "$out/atajo.log" || { echo "::error::el atajo no envió la foto nueva"; exit 1; }
+[ "$(received)" = "$((last + 1))" ] || { echo "::error::el atajo envió de más o de menos"; exit 1; }
+last=$(received)
+
 # «Liberar espacio» solo busca: borrar pide una confirmación de iOS que simctl no puede tocar.
 SIMCTL_CHILD_PB_FREE=1 sim 120 launch --terminate-running-process "$udid" "$bundle"
 sleep 12

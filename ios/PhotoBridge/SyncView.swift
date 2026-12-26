@@ -42,6 +42,9 @@ struct SyncView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if controller.syncsWhileCharging { Label(chargingText, systemImage: "bolt.fill") }
                 if controller.wantsBattery { Label(batteryText, systemImage: "battery.75percent") }
+                if let last = controller.lastShortcut {
+                    Label(summary(of: last, "Con Atajos"), systemImage: "gearshape.arrow.triangle.2.circlepath")
+                }
             }
             .font(.footnote)
             .foregroundStyle(.secondary)

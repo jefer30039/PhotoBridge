@@ -20,7 +20,13 @@ struct PhotoBridgeApp: App {
                 }
             }
             .task { await controller.pairFromEnvironment() }
+            #if DEBUG
+            .task { await controller.shortcutFromEnvironment() }
+            #endif
             .onChange(of: scenePhase, initial: true) { _, phase in
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["PB_SHORTCUT"] != nil { return }
+                #endif
                 if phase == .active {
                     controller.startIfDue()
                     controller.scheduleAutomatic()
