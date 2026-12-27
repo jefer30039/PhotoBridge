@@ -32,16 +32,10 @@ struct SlowMotionTests {
 
     @Test func writesTheSlowPartWithoutLosingFrames() async throws {
         let timeline = try #require(try await SlowMotion.timeline(of: composition()))
+        let tagged = try await taggedSource()
         let output = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
-        defer { try? FileManager.default.removeItem(at: output) }
-        let clock = ContinuousClock()
-        print("DIAG escribir", try await clock.measure { try await SlowMotion.write(source, pieces: timeline.pieces, to: output) })
-        print("DIAG tramos", timeline.pieces.map { [$0.source.start.seconds, $0.source.end.seconds, $0.target.start.seconds, $0.target.end.seconds] })
-        for url in [source, output] {
-            let asset = AVURLAsset(url: url)
-            print("DIAG metadatos", try await asset.load(.metadata).map { "\($0.identifier?.rawValue ?? "-")=\(String(describing: $0.value))" })
-            print("DIAG formatos", try await asset.load(.availableMetadataFormats))
-        }
+        defer { [tagged, output].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try await SlowMotion.write(tagged, pieces: timeline.pieces, to: output)
 
         let result = AVURLAsset(url: output)
         let video = try #require(try await result.loadTracks(withMediaType: .video).first)
@@ -50,8 +44,6 @@ struct SlowMotionTests {
         #expect(abs(try await audio.load(.timeRange).duration.seconds - 4.5) < 0.1)
 
         let original = try await frames(of: AVURLAsset(url: source)), written = try await frames(of: result)
-        print("DIAG original", original.map(\.seconds))
-        print("DIAG escrito", written.map(\.seconds))
         #expect(original.count == 240)
         #expect(written.count == 240)
         for index in original.indices {
@@ -59,9 +51,32 @@ struct SlowMotionTests {
             #expect(abs(written[index].seconds - expected) < 0.001)
         }
 
-        let metadata = try await result.load(.metadata).compactMap { $0.identifier?.rawValue }
-        #expect(metadata.contains { $0.contains("location") })
-        #expect(!metadata.contains { $0.contains("playback-intent") })
+        #expect(try await identifiers(of: AVURLAsset(url: tagged)).isSuperset(of: [location, intent]))
+        let metadata = try await identifiers(of: result)
+        #expect(metadata.contains(location))
+        #expect(!metadata.contains(intent))
+    }
+
+    private let location = AVMetadataIdentifier.quickTimeMetadataLocationISO6709
+    private let intent = AVMetadataIdentifier(rawValue: "mdta/com.apple.quicktime.full-frame-rate-playback-intent")
+
+    /// El mismo video con los datos que pone el iPhone.
+    private func taggedSource() async throws -> URL {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
+        let session = try #require(AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetPassthrough))
+        session.metadata = [(location, "+40.4168-003.7038/"), (intent, "1")].map { identifier, value in
+            let item = AVMutableMetadataItem()
+            item.identifier = identifier
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            item.value = value as NSString
+            return item
+        }
+        try await session.export(to: url, as: .mov)
+        return url
+    }
+
+    private func identifiers(of asset: AVURLAsset) async throws -> Set<AVMetadataIdentifier> {
+        Set(try await asset.load(.metadata).compactMap(\.identifier))
     }
 
     private func frames(of asset: AVURLAsset) async throws -> [CMTime] {

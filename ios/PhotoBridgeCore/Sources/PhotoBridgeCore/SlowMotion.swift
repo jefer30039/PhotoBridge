@@ -95,24 +95,16 @@ enum SlowMotion {
         for reader in readers where !reader.startReading() { throw reader.error ?? CocoaError(.fileReadUnknown) }
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: start)
-        let clock = ContinuousClock(), began = clock.now
-        var naps = 0, asleep = Duration.zero, reading = Duration.zero, first = Duration.zero
         do {
             while !lanes.isEmpty {
                 try Task.checkCancellation()
                 guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
                 // El que escribe espera a que avancen los dos: se le da al que pueda recibir.
                 guard let index = lanes.firstIndex(where: \.input.isReadyForMoreMediaData) else {
-                    let from = clock.now
                     try await Task.sleep(for: .milliseconds(5))
-                    naps += 1; asleep += clock.now - from
                     continue
                 }
-                let from = clock.now
-                let next = try lanes[index].next()
-                reading += clock.now - from
-                if first == .zero { first = clock.now - began }
-                if let sample = next {
+                if let sample = try lanes[index].next() {
                     guard lanes[index].input.append(sample) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
                 } else {
                     lanes.remove(at: index).input.markAsFinished()
@@ -124,7 +116,6 @@ enum SlowMotion {
             writer.cancelWriting()
             throw error
         }
-        print("DIAG bucle", clock.now - began, "siestas", naps, asleep, "leyendo", reading, "primera", first)
         writer.endSession(atSourceTime: last.target.end)
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
