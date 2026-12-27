@@ -85,7 +85,7 @@ shot 09-oscuro
 tap "Opciones$"; shot 10-oscuro-menu
 adb shell input keyevent BACK
 adb shell svc wifi disable; see "Sin conexión al Wi-Fi"; shot 11-sin-wifi
-adb shell svc wifi enable; see "(Llegaron|Lista)"
+adb shell svc wifi enable; see "(Llegó|Llegaron|Lista)"
 adb shell cmd uimode night no
 adb shell wm size 2560x1600; adb shell wm density 320; sleep 3
 shot 12-tablet
