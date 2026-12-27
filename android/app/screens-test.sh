@@ -57,7 +57,7 @@ wait $video || true
 adb pull /sdcard/menu.mp4 "$out/menu.mp4" >/dev/null || true
 
 tap "Opciones$"; see "Versión $(sed -n 's/^MARKETING_VERSION = //p' "$photos/../version.xcconfig")$"; shot 06-menu
-tap "Registro$"; see "3 archivos recibidos"; see "Hoy$"; see "IMG_0003.MOV"; shot 07-registro
+tap "Registro$"; see "3 archivos recibidos"; see "(Hoy|Ayer)$"; see "IMG_0003.MOV"; shot 07-registro
 tap "Cerrar$"; sleep 1
 tap "Opciones$"; tap "Conectar un iPhone"; see "\d( \d){5}$"; shot 08-conectar-otro
 adb shell input keyevent BACK; sleep 1

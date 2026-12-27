@@ -30,9 +30,12 @@ tap "Opciones$"
 tap "Encender al iniciar la tablet"
 sleep 2
 adb exec-out screencap -p > "$out/interruptor.png"
+# Una app recién instalada está «detenida» y no recibe avisos hasta que se abre. Android tarda unos
+# 10 segundos en guardar que ya se abrió.
+sleep 15
 reboot
 for _ in $(seq 60); do responds && break; sleep 2; done
-responds || fail "no se encendió al iniciar"
+responds || { adb shell dumpsys package $package | grep -m1 "stopped="; fail "no se encendió al iniciar"; }
 adb shell dumpsys activity services $package | grep -q "isForeground=true" || fail "el servicio no está en primer plano"
 [ "$(adb shell dumpsys activity activities | grep -c "topResumedActivity.*$package" || true)" = 0 ] || fail "se abrió la pantalla"
 adb logcat -d > "$out/logcat.txt"

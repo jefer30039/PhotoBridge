@@ -23,5 +23,5 @@ see() {
   for _ in $(seq 15); do node=$(find_node "$1"); [ -n "$node" ] && return; sleep 1; done
   fail "no aparece «$1»"
 }
-tap() { see "$1"; read -r x y _ <<< "$node"; adb shell input tap "$x" "$y"; }
+tap() { local x y; see "$1"; read -r x y _ <<< "$node"; adb shell input tap "$x" "$y"; }
 no_crash() { ! adb logcat -b crash -d | grep -q "$package" || fail "la app se cerró con un error"; }
