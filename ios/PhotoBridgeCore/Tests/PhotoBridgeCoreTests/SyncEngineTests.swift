@@ -224,11 +224,11 @@ struct FileSelectionTests {
     @Test func slowMotionIsAnotherVersionOfTheVideo() {
         var candidates: [FileSelection.Candidate] = [.init(type: .video, filename: "IMG_3.MOV", fileExtension: "mov")]
         let untouched = FileSelection(candidates: candidates, asSeen: true, isVideo: true, isSlow: true, editedAt: nil)
-        #expect(untouched.edition == "~pb1")
+        #expect(untouched.edition == "~pb2")
         #expect(untouched.files == [File(index: 0, filename: "IMG_3.MOV")])
         candidates.append(.init(type: .fullSizeVideo, filename: "FullSizeRender.mov", fileExtension: "mov"))
         let changed = FileSelection(candidates: candidates, asSeen: true, isVideo: true, isSlow: true, editedAt: edited)
-        #expect(changed.edition == "~pb17355001")
+        #expect(changed.edition == "~pb17355002")
         #expect(changed.files.map(\.filename) == ["IMG_3.MOV"])
     }
 

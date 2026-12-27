@@ -2,7 +2,7 @@ import AVFoundation
 import Testing
 @testable import PhotoBridgeCore
 
-/// Con un video de 1 s a 240 fps que se ve lento, 8 veces, entre 0,25 y 0,75 s: dura 4,5 s.
+/// Con un video de 1 s a 240 fps que en el iPhone se ve lento, 8 veces, entre 0,25 y 0,75 s.
 struct SlowMotionTests {
     let source = Bundle.module.url(forResource: "240fps", withExtension: "mov")!
 
@@ -30,7 +30,20 @@ struct SlowMotionTests {
         #expect(try await SlowMotion.timeline(of: composition(slow: false)) == nil)
     }
 
-    @Test func writesTheSlowPartWithoutLosingFrames() async throws {
+    @Test func keepsToWhatIsSeenWhenTrimmed() {
+        let whole = SlowMotion.whole(
+            [.init(source: range(0.2, 0.5), target: range(0, 0.3)), .init(source: range(0.5, 0.7), target: range(0.3, 1.9))], slower: 8)
+        #expect(whole.source == range(0.2, 0.7))
+        #expect(whole.target == range(0, 4))
+    }
+
+    @Test func recognizesTheCaptureRate() {
+        #expect(SlowMotion.captureRate(239.76) == 240)
+        #expect(SlowMotion.captureRate(119.9) == 120)
+        #expect(SlowMotion.captureRate(60) == nil)
+    }
+
+    @Test func writesItAllSlowWithoutLosingFrames() async throws {
         let timeline = try #require(try await SlowMotion.timeline(of: composition()))
         let tagged = try await taggedSource()
         let output = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
@@ -40,21 +53,24 @@ struct SlowMotionTests {
         let result = AVURLAsset(url: output)
         let video = try #require(try await result.loadTracks(withMediaType: .video).first)
         let audio = try #require(try await result.loadTracks(withMediaType: .audio).first)
-        #expect(abs(try await video.load(.timeRange).duration.seconds - 4.5) < 0.05)
-        #expect(abs(try await audio.load(.timeRange).duration.seconds - 4.5) < 0.1)
+        #expect(abs(try await video.load(.timeRange).duration.seconds - 8) < 0.05)
+        #expect(abs(try await audio.load(.timeRange).duration.seconds - 8) < 0.1)
 
         let original = try await frames(of: AVURLAsset(url: source)), written = try await frames(of: result)
         #expect(original.count == 240)
         #expect(written.count == 240)
         for index in original.indices {
-            let expected = SlowMotion.shown(time(original[index].seconds), in: timeline.pieces).seconds
-            #expect(abs(written[index].seconds - expected) < 0.001)
+            #expect(abs(written[index].seconds - original[index].seconds * 8) < 0.001)
         }
 
         #expect(try await identifiers(of: AVURLAsset(url: tagged)).isSuperset(of: [location, intent]))
         let metadata = try await identifiers(of: result)
         #expect(metadata.contains(location))
         #expect(!metadata.contains(intent))
+        // Con esto Google Fotos deja elegir el tramo lento.
+        let tag = try #require(try await result.load(.metadata).first { $0.identifier?.rawValue == "mdta/com.android.capture.fps" })
+        #expect(tag.dataType == kCMMetadataBaseDataType_Float32 as String)
+        #expect(try await tag.load(.numberValue)?.floatValue == 240)
     }
 
     private let location = AVMetadataIdentifier.quickTimeMetadataLocationISO6709

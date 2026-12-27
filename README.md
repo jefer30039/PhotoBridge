@@ -2,7 +2,7 @@
 
 Copia las fotos y videos del iPhone a una tablet Android por el Wi-Fi de casa, sin nube ni cables.
 
-Se copian los archivos tal cual, sin recomprimir. Los retratos y las fotos y videos editados llegan como se ven en el iPhone: si los editas después, la tablet cambia la versión anterior por la nueva y deja la vieja 30 días en la papelera. A los videos en cámara lenta se les escribe el tramo lento, sin recomprimir la imagen, porque Android no sabe leerlo del original.
+Se copian los archivos tal cual, sin recomprimir. Los retratos y las fotos y videos editados llegan como se ven en el iPhone: si los editas después, la tablet cambia la versión anterior por la nueva y deja la vieja 30 días en la papelera. Los videos en cámara lenta llegan lentos enteros, como los guarda Android y sin recomprimir la imagen: el tramo lento se elige en Google Fotos, porque el del iPhone no se puede indicar en el archivo.
 
 Un envío cortado sigue donde iba, y lo que la tablet ya recibió no se envía otra vez aunque cambies de iPhone. Si el iPhone lleva 3 días sin conectarse, la tablet avisa.
 

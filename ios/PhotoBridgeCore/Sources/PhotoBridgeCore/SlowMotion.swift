@@ -2,8 +2,9 @@
 import Photos
 
 /// La cámara lenta del iPhone es un video normal con muchos fotogramas y, aparte, qué tramo se ve
-/// lento. Android no lee eso, así que aquí se escribe en los tiempos de cada fotograma. La imagen no
-/// se recomprime; el sonido sí, porque hay que alargarlo.
+/// lento. Android no lee eso: guarda el video entero lento con una etiqueta, y Google Fotos deja elegir
+/// ahí el tramo. El del iPhone no se puede indicar. La imagen no se recomprime; el sonido sí, porque
+/// hay que alargarlo.
 enum SlowMotion {
     /// Un tramo del video y cuándo se ve.
     struct Piece: Equatable, Sendable {
@@ -55,17 +56,40 @@ enum SlowMotion {
             seconds: piece.target.start.seconds + (time - piece.source.start).seconds * rate, preferredTimescale: timescale)
     }
 
+    /// Los fotogramas por segundo a los que se grabó, de los que Google Fotos trata como cámara lenta.
+    static func captureRate(_ measured: Float) -> Double? {
+        [120, 240, 480, 960].first { abs(Double(measured) / $0 - 1) < 0.1 }
+    }
+
+    /// Todo a la misma velocidad, sin salirse de lo que se ve en el iPhone si está recortado.
+    static func whole(_ pieces: [Piece], slower factor: Double) -> Piece {
+        let source = CMTimeRange(start: pieces.first?.source.start ?? .zero, end: pieces.last?.source.end ?? .zero)
+        let duration = CMTime(seconds: source.duration.seconds * factor, preferredTimescale: timescale)
+        return Piece(source: source, target: CMTimeRange(start: .zero, duration: duration))
+    }
+
+    private static func captureTag(_ rate: Double) -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        item.identifier = AVMetadataIdentifier(rawValue: "mdta/com.android.capture.fps")
+        item.dataType = kCMMetadataBaseDataType_Float32 as String
+        item.value = Float(rate) as NSNumber
+        return item
+    }
+
     @concurrent
     static func write(_ source: URL, pieces: [Piece], to output: URL) async throws {
-        guard let start = pieces.first?.target.start, let last = pieces.last else { throw CocoaError(.fileReadCorruptFile) }
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
+        let rate = captureRate(try await track.load(.nominalFrameRate))
+        // Si no es una velocidad que Google Fotos reconozca, al menos se ve como en el iPhone.
+        let pieces = rate.map { [whole(pieces, slower: $0 / 30)] } ?? pieces
+        guard let start = pieces.first?.target.start, let last = pieces.last else { throw CocoaError(.fileReadCorruptFile) }
 
         let writer = try AVAssetWriter(outputURL: output, fileType: .mov)
         // Fecha, lugar y cámara. Menos lo que le diría a un iPhone que lo ponga lento otra vez.
         writer.metadata = try await asset.load(.metadata).filter {
             $0.identifier?.rawValue.contains("playback-intent") != true
-        }
+        } + (rate.map { [captureTag($0)] } ?? [])
 
         let reader = try AVAssetReader(asset: asset)
         let frames = AVAssetReaderTrackOutput(track: track, outputSettings: nil)

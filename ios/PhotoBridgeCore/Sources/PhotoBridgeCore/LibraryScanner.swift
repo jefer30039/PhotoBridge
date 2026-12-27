@@ -142,9 +142,9 @@ struct FileSelection {
         let editedMillis = Int64((editedAt?.timeIntervalSince1970 ?? 0) * 1000)
         var chosen: [File]
         if asSeen, isVideo, isSlow, let video = first(.video) ?? first(.fullSizeVideo) {
-            // Se escribe con el tramo lento incluido. El «1» del final distingue esta versión de la que
-            // se enviaba antes, sin ese tramo.
-            edition = "~pb\(editedMillis * 10 + 1)"
+            // Se escribe entero lento. El «2» del final distingue esta versión de las que se enviaban
+            // antes: sin nada lento o, con un «1», solo con el tramo del iPhone.
+            edition = "~pb\(editedMillis * 10 + 2)"
             chosen = [File(index: video, filename: (candidates[video].filename as NSString).deletingPathExtension + ".MOV")]
         } else if asSeen, let render = first(isVideo ? .fullSizeVideo : .fullSizePhoto) {
             // Un retrato, o una foto o un video con recortes, filtros o ajustes. iOS llama a todas
