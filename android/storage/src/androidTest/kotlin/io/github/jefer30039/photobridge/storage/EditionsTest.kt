@@ -12,9 +12,10 @@ import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
@@ -46,7 +47,8 @@ class EditionsTest {
 
     @After
     fun close() {
-        scope.cancel()
+        // Puede quedar una unión en marcha, y usa la base de datos.
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         database.close()
         for (uri in visible()) context.contentResolver.delete(uri, null, null)
     }
