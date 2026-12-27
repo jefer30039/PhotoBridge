@@ -34,7 +34,14 @@ struct SlowMotionTests {
         let timeline = try #require(try await SlowMotion.timeline(of: composition()))
         let output = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
         defer { try? FileManager.default.removeItem(at: output) }
-        try await SlowMotion.write(source, pieces: timeline.pieces, to: output)
+        let clock = ContinuousClock()
+        print("DIAG escribir", try await clock.measure { try await SlowMotion.write(source, pieces: timeline.pieces, to: output) })
+        print("DIAG tramos", timeline.pieces.map { [$0.source.start.seconds, $0.source.end.seconds, $0.target.start.seconds, $0.target.end.seconds] })
+        for url in [source, output] {
+            let asset = AVURLAsset(url: url)
+            print("DIAG metadatos", try await asset.load(.metadata).map { "\($0.identifier?.rawValue ?? "-")=\(String(describing: $0.value))" })
+            print("DIAG formatos", try await asset.load(.availableMetadataFormats))
+        }
 
         let result = AVURLAsset(url: output)
         let video = try #require(try await result.loadTracks(withMediaType: .video).first)
@@ -43,6 +50,8 @@ struct SlowMotionTests {
         #expect(abs(try await audio.load(.timeRange).duration.seconds - 4.5) < 0.1)
 
         let original = try await frames(of: AVURLAsset(url: source)), written = try await frames(of: result)
+        print("DIAG original", original.map(\.seconds))
+        print("DIAG escrito", written.map(\.seconds))
         #expect(original.count == 240)
         #expect(written.count == 240)
         for index in [0, 30, 120, 200] {

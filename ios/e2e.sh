@@ -66,7 +66,7 @@ for file in "$out"/received/*; do
   grep -q " $(shasum -a 256 "$file" | cut -d' ' -f1) " "$log" || { echo "::error::$file está dañado"; exit 1; }
 done
 grep -q "^RECIBIDO .* $large_hash .* por partes$" "$log" || { echo "::error::no llegó por partes la foto grande"; exit 1; }
-if grep -q "^RECIBIDO .*~pb1.MOV" "$log"; then
+if grep -q "^RECIBIDO .*240fps~pb[0-9]*1.MOV$" "$log"; then
   cp "$out"/received/*.MOV "$out" # Para medirlo aparte.
 else
   echo "::warning::el simulador no trata el video de 240 fps como cámara lenta"
