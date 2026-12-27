@@ -7,6 +7,6 @@ let package = Package(
     products: [.library(name: "PhotoBridgeCore", targets: ["PhotoBridgeCore"])],
     targets: [
         .target(name: "PhotoBridgeCore"),
-        .testTarget(name: "PhotoBridgeCoreTests", dependencies: ["PhotoBridgeCore"]),
+        .testTarget(name: "PhotoBridgeCoreTests", dependencies: ["PhotoBridgeCore"], resources: [.copy("240fps.mov")]),
     ]
 )

@@ -8,10 +8,10 @@ struct SyncEngineTests {
     let tablet = FakeTablet()
     let store = MemoryStore()
 
-    func engine(retries: Int = 3) -> SyncEngine {
+    func engine(retries: Int = 3, parallel: Int = 3) -> SyncEngine {
         SyncEngine(
             scanner: library, exporter: library, tablet: tablet, store: store,
-            retryDelays: Array(repeating: .zero, count: retries), batchSize: 2)
+            retryDelays: Array(repeating: .zero, count: retries), batchSize: 2, parallel: parallel)
     }
 
     @Test func sendsOnlyWhatIsMissing() async throws {
@@ -51,7 +51,7 @@ struct SyncEngineTests {
         library.assets = ["a": ["1.HEIC"], "b": ["2.HEIC"]]
         tablet.failures = ["a/1.HEIC": 100]
         tablet.offlineAfterFailure = true
-        await #expect(throws: SyncError.tabletUnreachable) { try await engine().run { _ in } }
+        await #expect(throws: SyncError.tabletUnreachable) { try await engine(parallel: 1).run { _ in } }
         #expect(tablet.attempts["b/2.HEIC"] == nil)
         #expect(Set(store.load().pending) == ["a", "b"])
     }
@@ -80,6 +80,28 @@ struct SyncEngineTests {
         #expect(tablet.received.contains("a/1~pb7.HEIC"))
         #expect(tablet.current == ["a/1~pb7.HEIC"])
         #expect(store.load().pending == ["b"])
+    }
+
+    @Test func sendsSeveralPhotosAtOnceButOneVideo() async throws {
+        library.assets = ["a": ["1.HEIC"], "b": ["2.MOV"], "c": ["3.MOV"], "d": ["4.HEIC"], "e": ["5.HEIC"]]
+        tablet.delay = .milliseconds(50)
+        let engine = SyncEngine(scanner: library, exporter: library, tablet: tablet, store: store, retryDelays: [])
+        let seen = Reports()
+        let result = try await engine.run { seen.add($0) }
+        #expect(result.sentFiles == 5)
+        #expect(tablet.mostAtOnce > 1)
+        #expect(tablet.mostVideosAtOnce == 1)
+        #expect(seen.all.map(\.fraction) == seen.all.map(\.fraction).sorted())
+        #expect(seen.all.last?.fraction == 1)
+    }
+
+    @Test func whatTheTabletAlreadyHadIsNotCountedAsSent() async throws {
+        library.assets = ["a": ["1.HEIC"], "b": ["2.HEIC"]]
+        tablet.known = ["a/1.HEIC"]
+        let result = try await engine().run { _ in }
+        #expect(result.sentFiles == 1)
+        #expect(result.checkedAssets == 2)
+        #expect(tablet.current.sorted() == ["a/1.HEIC", "b/2.HEIC"])
     }
 
     @Test func olderTabletGetsOriginals() async throws {
@@ -199,6 +221,17 @@ struct FileSelectionTests {
         #expect(untouched.files == [File(index: 0, filename: "IMG_2.MOV")])
     }
 
+    @Test func slowMotionIsAnotherVersionOfTheVideo() {
+        var candidates: [FileSelection.Candidate] = [.init(type: .video, filename: "IMG_3.MOV", fileExtension: "mov")]
+        let untouched = FileSelection(candidates: candidates, asSeen: true, isVideo: true, isSlow: true, editedAt: nil)
+        #expect(untouched.edition == "~pb1")
+        #expect(untouched.files == [File(index: 0, filename: "IMG_3.MOV")])
+        candidates.append(.init(type: .fullSizeVideo, filename: "FullSizeRender.mov", fileExtension: "mov"))
+        let changed = FileSelection(candidates: candidates, asSeen: true, isVideo: true, isSlow: true, editedAt: edited)
+        #expect(changed.edition == "~pb17355001")
+        #expect(changed.files.map(\.filename) == ["IMG_3.MOV"])
+    }
+
     @Test func editionGoesInTheKeyAndNotInTheName() {
         let resource = LibraryResource(assetID: "A/L0/001", filename: "IMG_1.JPG", edition: "~pb5", createdAt: nil)
         #expect(resource.key == "A/L0/001/IMG_1~pb5.JPG")
@@ -210,6 +243,17 @@ struct EncodingTests {
     @Test func keyIsURLSafe() {
         #expect(TabletClient.encode(key: "AB?>/L0/001/ñ.HEIC") == "QUI_Pi9MMC8wMDEvw7EuSEVJQw")
         #expect(TabletClient.encode(filename: "IMG ñ/1.HEIC") == "IMG%20%C3%B1%2F1.HEIC")
+    }
+
+    /// El mismo caso que en las pruebas de Android.
+    @Test func provesItKnowsTheToken() {
+        #expect(TabletClient.proof(of: "token", nonce: "0123456789abcdef0123456789abcdef")
+            == "40378cb95d45883a078fe0e296d697ddab74a4c56ea68321922c09b7ab0b903a")
+    }
+
+    @Test func remembersTabletsPairedBefore() throws {
+        let old = #"{"serverId":"a","name":"b","address":{"host":"1.2.3.4","port":8765}}"#
+        #expect(try JSONDecoder().decode(PairedTablet.self, from: Data(old.utf8)).remote == nil)
     }
 
     @Test func parsesAddresses() {
@@ -233,7 +277,8 @@ final class FakeLibrary: LibraryScanning, ResourceExporting, @unchecked Sendable
         assetIDs.flatMap { id in
             (assets[id] ?? []).map {
                 LibraryResource(
-                    assetID: id, filename: $0, edition: asSeen ? editions[id] ?? "" : "", createdAt: nil)
+                    assetID: id, filename: $0, edition: asSeen ? editions[id] ?? "" : "", createdAt: nil,
+                    isVideo: assets[id]?.first?.hasSuffix(".MOV") == true)
             }
         }
     }
@@ -255,15 +300,23 @@ final class FakeTablet: TabletAPI, @unchecked Sendable {
     var attempts: [String: Int] = [:]
     var offlineAfterFailure = false
     var full = false
+    /// Contenido que ya tiene con otra clave.
+    var known: Set<String> = []
+    var delay = Duration.zero
+    private(set) var mostAtOnce = 0
+    private(set) var mostVideosAtOnce = 0
+    private var sending: [LibraryResource] = []
     private var offline = false
+    /// Le llegan varios envíos a la vez.
+    private let lock = NSLock()
 
     func status() async throws -> TabletStatus {
-        if offline { throw SyncError.tabletUnreachable }
-        return TabletStatus(version: version, serverId: serverId, name: "", freeBytes: 0, received: received.count)
+        if lock.withLock({ offline }) { throw SyncError.tabletUnreachable }
+        return TabletStatus(version: version, serverId: serverId, name: "", freeBytes: 0, received: 0)
     }
 
     func missing(_ keys: [String]) async throws -> Set<String> {
-        Set(keys).subtracting(received)
+        lock.withLock { Set(keys).subtracting(received) }
     }
 
     func setCurrent(_ keys: [String]) async throws { current += keys }
@@ -272,16 +325,34 @@ final class FakeTablet: TabletAPI, @unchecked Sendable {
 
     func upload(
         _ file: ExportedFile, as resource: LibraryResource, onProgress: @escaping @Sendable (Double) -> Void
-    ) async throws {
-        attempts[resource.key, default: 0] += 1
-        if full { throw SyncError.tabletFull }
-        if let left = failures[resource.key], left > 0 {
-            failures[resource.key] = left - 1
-            offline = offlineAfterFailure
-            throw SyncError.tabletUnreachable
+    ) async throws -> Bool {
+        lock.withLock {
+            sending.append(resource)
+            mostAtOnce = max(mostAtOnce, sending.count)
+            mostVideosAtOnce = max(mostVideosAtOnce, sending.count(where: \.isVideo))
         }
-        received.insert(resource.key)
+        defer { lock.withLock { sending.removeAll { $0 == resource } } }
+        onProgress(0.5)
+        try await Task.sleep(for: delay)
+        return try lock.withLock {
+            attempts[resource.key, default: 0] += 1
+            if full { throw SyncError.tabletFull }
+            if let left = failures[resource.key], left > 0 {
+                failures[resource.key] = left - 1
+                offline = offlineAfterFailure
+                throw SyncError.tabletUnreachable
+            }
+            received.insert(resource.key)
+            return !known.contains(resource.key)
+        }
     }
+}
+
+final class Reports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reports: [SyncProgress] = []
+    var all: [SyncProgress] { lock.withLock { reports } }
+    func add(_ progress: SyncProgress) { lock.withLock { reports.append(progress) } }
 }
 
 final class MemoryStore: SyncStateStoring, @unchecked Sendable {

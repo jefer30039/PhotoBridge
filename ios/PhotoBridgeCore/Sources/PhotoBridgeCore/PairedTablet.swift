@@ -5,11 +5,14 @@ public struct PairedTablet: Codable, Sendable, Equatable {
     public let serverId: String
     public var name: String
     public var address: TabletAddress
+    /// Dónde está vista desde otra red (Tailscale). La dice ella misma.
+    public var remote: String?
 
-    public init(serverId: String, name: String, address: TabletAddress) {
+    public init(serverId: String, name: String, address: TabletAddress, remote: String? = nil) {
         self.serverId = serverId
         self.name = name
         self.address = address
+        self.remote = remote
     }
 }
 

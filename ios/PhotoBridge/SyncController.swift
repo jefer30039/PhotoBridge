@@ -46,11 +46,16 @@ final class SyncController {
     private(set) var lastOnBattery = AutomaticRun.load("lastOnBattery")
     private(set) var lastShortcut = AutomaticRun.load("lastShortcut")
 
+    /// Enviar también desde otra red, por Tailscale.
+    private(set) var syncsAway = UserDefaults.standard.bool(forKey: "syncsAway")
+    private(set) var usesCellular = UserDefaults.standard.bool(forKey: "usesCellular")
+
     private let pairings = PairingStore()
     private let state = SyncStateFile()
     private var token: String?
     private var running: Task<Void, Never>?
     private var expired = false
+    private var ranOutOfWiFi = false
     private var sentSoFar = 0
     private var lastAttempt = Date.distantPast
 
@@ -114,6 +119,18 @@ final class SyncController {
         scheduleAutomatic()
     }
 
+    func setAway(_ enabled: Bool) {
+        syncsAway = enabled
+        UserDefaults.standard.set(enabled, forKey: "syncsAway")
+    }
+
+    func setCellular(_ enabled: Bool) {
+        usesCellular = enabled
+        UserDefaults.standard.set(enabled, forKey: "usesCellular")
+    }
+
+    private var away: TabletLocator.Away { !syncsAway ? .never : usesCellular ? .always : .onWiFi }
+
     /// iOS dio un turno para sincronizar sin abrir la app.
     func startAutomatically(_ session: any RunSession) {
         let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -149,6 +166,7 @@ final class SyncController {
         guard running == nil, let tablet, let token else { return }
         lastAttempt = .now
         expired = false
+        ranOutOfWiFi = false
         sentSoFar = 0
         phase = .connecting
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -180,14 +198,18 @@ final class SyncController {
     /// Lo que se puede borrar del iPhone porque la tablet lo recibió.
     func findRemovable(takenBefore date: Date) async throws -> Removable {
         guard let tablet, let token else { throw SyncError.unauthorized }
-        let located = try await TabletLocator().locate(tablet, token: token)
-        let client = TabletClient(address: located.address, token: token)
+        let located = try await TabletLocator().locate(tablet, token: token, away: away)
+        let client = client(for: located, token: token)
         #if DEBUG
         if ProcessInfo.processInfo.environment["PB_FREE"] != nil {
             return try await SpaceCleaner(scanner: LibraryScanner(), tablet: client, minimumStay: 0).find(takenBefore: date)
         }
         #endif
         return try await SpaceCleaner(scanner: LibraryScanner(), tablet: client).find(takenBefore: date)
+    }
+
+    private func client(for located: LocatedTablet, token: String) -> TabletClient {
+        TabletClient(address: located.address, token: token, usesCellular: !located.isAway || usesCellular)
     }
 
     private func record(_ key: String, in property: ReferenceWritableKeyPath<SyncController, AutomaticRun?>) {
@@ -223,12 +245,24 @@ final class SyncController {
         continuesInBackground = session.continuesInBackground
 
         do {
-            let located = try await TabletLocator().locate(tablet, token: token)
-            if located != tablet {
-                pairings.save(located)
-                self.tablet = located
+            let located = try await TabletLocator().locate(tablet, token: token, away: away)
+            let client = client(for: located, token: token)
+            var current = located.tablet
+            // Si ahora no tiene Tailscale encendido, vale la que dio antes.
+            if let remote = try await client.status().remote { current.remote = remote }
+            if current != tablet {
+                pairings.save(current)
+                self.tablet = current
             }
-            let result = try await run(with: located, token: token, session: session)
+            // Por si se sale del Wi-Fi a mitad: un video puede gastar varios GB.
+            let guardian = located.isAway && !usesCellular ? Task {
+                await TabletLocator.waitForCellular()
+                guard !Task.isCancelled else { return }
+                ranOutOfWiFi = true
+                running?.cancel()
+            } : nil
+            defer { guardian?.cancel() }
+            let result = try await run(with: client, session: session)
             session.finish(success: true)
             phase = .finished(result)
             lastSync = .now
@@ -238,6 +272,8 @@ final class SyncController {
             guard self.tablet != nil else { return } // Se olvidó la tablet a mitad.
             if expired {
                 phase = .interrupted
+            } else if ranOutOfWiFi {
+                phase = .failed(SyncError.onCellular.localizedDescription)
             } else if error is CancellationError || Task.isCancelled {
                 phase = .idle
             } else {
@@ -246,10 +282,9 @@ final class SyncController {
         }
     }
 
-    private func run(with tablet: PairedTablet, token: String, session: any RunSession) async throws -> SyncProgress {
+    private func run(with client: TabletClient, session: any RunSession) async throws -> SyncProgress {
         let engine = SyncEngine(
-            scanner: LibraryScanner(), exporter: Exporter(),
-            tablet: TabletClient(address: tablet.address, token: token), store: state)
+            scanner: LibraryScanner(), exporter: Exporter(), tablet: client, store: state)
         // Solo interesa el último valor: el progreso llega mucho más rápido de lo que se dibuja.
         let (updates, sink) = AsyncStream.makeStream(of: SyncProgress.self, bufferingPolicy: .bufferingNewest(1))
         let watcher = Task {

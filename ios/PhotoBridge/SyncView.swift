@@ -76,6 +76,17 @@ struct SyncView: View {
                         Text("Gasta algo de batería")
                     }
                 }
+                Toggle(isOn: Binding(get: { controller.syncsAway }, set: controller.setAway)) {
+                    Label("Enviar fuera de casa", systemImage: "globe")
+                    Text(controller.tablet?.remote == nil
+                        ? "Enciende Tailscale en los dos y sincroniza una vez en casa"
+                        : "Con Tailscale encendido en los dos")
+                }
+                if controller.syncsAway {
+                    Toggle(isOn: Binding(get: { controller.usesCellular }, set: controller.setCellular)) {
+                        Label("Fuera de casa, usar datos móviles", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+                }
                 Button("Liberar espacio", systemImage: "externaldrive.badge.minus") { freeingSpace = true }
                     .disabled(controller.isRunning)
                 Button("Olvidar esta tablet", systemImage: "trash", role: .destructive) { confirmForget = true }

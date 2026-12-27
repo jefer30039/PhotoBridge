@@ -24,8 +24,44 @@ public struct Exporter: ResourceExporting {
         else { throw CocoaError(.fileNoSuchFile) }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appending(path: UUID().uuidString)
-        let writer = try HashingWriter(url: url)
+        if resource.isVideo, asset.mediaSubtypes.contains(.videoHighFrameRate), resource.isAsSeen,
+           let timeline = try await SlowMotion.timeline(of: asset) {
+            return try await slowed(asset, original: source, timeline)
+        }
+        return try await copy(source)
+    }
+
+    private func slowed(_ asset: PHAsset, original: PHAssetResource, _ timeline: SlowMotion.Timeline) async throws -> ExportedFile {
+        let render = PHAssetResource.assetResources(for: asset).first { $0.type == .fullSizeVideo }
+        let file = try await copy(timeline.usesRender ? render ?? original : original)
+        // AVFoundation reconoce el formato por la extensión.
+        let input = directory.appending(path: UUID().uuidString + ".mov")
+        let output = directory.appending(path: UUID().uuidString + ".mov")
+        try FileManager.default.moveItem(at: file.url, to: input)
+        defer { try? FileManager.default.removeItem(at: input) }
+        do {
+            try await SlowMotion.write(input, pieces: timeline.pieces, to: output)
+            return try Self.hashed(output)
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
+        }
+    }
+
+    private static func hashed(_ url: URL) throws -> ExportedFile {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        var size: Int64 = 0
+        while let data = try handle.read(upToCount: 1 << 20), !data.isEmpty {
+            hasher.update(data: data)
+            size += Int64(data.count)
+        }
+        return ExportedFile(url: url, sha256: hasher.finalize().map { String(format: "%02x", $0) }.joined(), size: size)
+    }
+
+    private func copy(_ source: PHAssetResource) async throws -> ExportedFile {
+        let writer = try HashingWriter(url: directory.appending(path: UUID().uuidString))
         do {
             try await copy(source, to: writer)
             return try writer.finish()

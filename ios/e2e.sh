@@ -26,7 +26,20 @@ trap 'kill $server' EXIT
 # Una foto conocida: tiene que llegar byte a byte.
 photo="$(dirname "$0")/e2e-photo.png"
 known=$(shasum -a 256 "$photo" | cut -d' ' -f1)
-sim 90 addmedia "$udid" "$photo"
+# Una de más de 16 MB, que va por partes. Y un video de 240 fps, a ver si el simulador lo trata como cámara lenta.
+large="$out/grande.png"
+python3 - "$large" <<'PY'
+import os, struct, sys, zlib
+width, height = 3000, 2000
+rows = b"".join(b"\0" + os.urandom(width * 3) for _ in range(height))
+chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+with open(sys.argv[1], "wb") as file:
+    file.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+               + chunk(b"IDAT", zlib.compress(rows, 0)) + chunk(b"IEND", b""))
+PY
+large_hash=$(shasum -a 256 "$large" | cut -d' ' -f1)
+sim 90 addmedia "$udid" "$photo" "$large" "$(dirname "$0")/PhotoBridgeCore/Tests/PhotoBridgeCoreTests/240fps.mov"
+rm "$large"
 sim 90 install "$udid" "$app"
 sim 60 privacy "$udid" grant photos "$bundle"
 
@@ -39,7 +52,7 @@ original_hash=$(shasum -a 256 "$original" | cut -d' ' -f1)
 export SIMCTL_CHILD_PB_PAIR=127.0.0.1:8765:123456 SIMCTL_CHILD_PB_EDITED="$original:$seen"
 sim 120 launch --terminate-running-process --stderr="$out/app.log" "$udid" "$bundle"
 unset SIMCTL_CHILD_PB_EDITED
-say "esperando las dos fotos"
+say "esperando las fotos"
 for _ in $(seq 240); do grep -q " $known " "$log" && grep -q " $seen_hash " "$log" && break; sleep 1; done
 last=-1 # Y a que pasen 10 s sin archivos nuevos.
 while [ "$(received)" != "$last" ]; do last=$(received); sleep 10; done
@@ -52,6 +65,12 @@ grep -q "^RECIBIDO EDITADA.JPG [0-9]* $seen_hash .*/EDITADA~pb[0-9]*.JPG$" "$log
 for file in "$out"/received/*; do
   grep -q " $(shasum -a 256 "$file" | cut -d' ' -f1) " "$log" || { echo "::error::$file está dañado"; exit 1; }
 done
+grep -q "^RECIBIDO .* $large_hash .* por partes$" "$log" || { echo "::error::no llegó por partes la foto grande"; exit 1; }
+if grep -q "^RECIBIDO .*~pb1.MOV" "$log"; then
+  cp "$out"/received/*.MOV "$out" # Para medirlo aparte.
+else
+  echo "::warning::el simulador no trata el video de 240 fps como cámara lenta"
+fi
 sim 120 io "$udid" screenshot "$out/terminado.png"
 
 # Parada antes de ejecutar nada: lo que se ve es la pantalla de inicio.
@@ -71,7 +90,7 @@ sleep 15
 sim 120 io "$udid" screenshot "$out/sin-novedades.png"
 # Lo que hace la acción de Atajos, sin la app abierta por el usuario: una foto nueva tiene que llegar.
 # La crea la app: a estas alturas «simctl addmedia» a veces se cuelga.
-SIMCTL_CHILD_PB_EDITED="$original:$seen" SIMCTL_CHILD_PB_SHORTCUT=1 sim 120 launch --terminate-running-process --stderr="$out/atajo.log" "$udid" "$bundle"
+SIMCTL_CHILD_PB_EDITED="$seen:$original" SIMCTL_CHILD_PB_SHORTCUT=1 sim 120 launch --terminate-running-process --stderr="$out/atajo.log" "$udid" "$bundle"
 for _ in $(seq 40); do grep -q "PB_SHORTCUT: .*\.$" "$out/atajo.log" && break; sleep 1; done
 grep PB_ "$out/atajo.log" || true
 sim 120 io "$udid" screenshot "$out/atajo.png"
@@ -85,6 +104,12 @@ for _ in $(seq 40); do grep -q "PB_SHORTCUT: .*\.$" "$out/atajo-sin-nada.log" &&
 grep PB_ "$out/atajo-sin-nada.log" || true
 grep -q "PB_SHORTCUT: 0 archivos enviados\.$" "$out/atajo-sin-nada.log" || { echo "::error::el atajo sin nada nuevo no terminó bien"; exit 1; }
 ! grep -q "pide más tiempo" "$out/atajo-sin-nada.log" || { echo "::error::el atajo pidió más tiempo sin nada que enviar"; exit 1; }
+
+# La misma foto otra vez en la fototeca, como tras cambiar de iPhone: la reconoce y no la vuelve a pedir.
+SIMCTL_CHILD_PB_EDITED="$original:$seen" SIMCTL_CHILD_PB_SHORTCUT=1 sim 120 launch --terminate-running-process --stderr="$out/atajo-repetida.log" "$udid" "$bundle"
+for _ in $(seq 40); do grep -q "PB_SHORTCUT: .*\.$" "$out/atajo-repetida.log" && break; sleep 1; done
+grep PB_ "$out/atajo-repetida.log" || true
+grep -q "^RECONOCIDO $seen_hash " "$log" || { echo "::error::no reconoció una foto que ya tenía"; exit 1; }
 
 # «Liberar espacio» solo busca: borrar pide una confirmación de iOS que simctl no puede tocar.
 SIMCTL_CHILD_PB_FREE=1 sim 120 launch --terminate-running-process "$udid" "$bundle"

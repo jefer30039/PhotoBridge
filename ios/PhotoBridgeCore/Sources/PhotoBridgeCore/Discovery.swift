@@ -56,33 +56,60 @@ public struct Discovery: Sendable {
     }
 }
 
+/// Dónde se la encontró esta vez.
+public struct LocatedTablet: Sendable, Equatable {
+    /// Con su dirección en casa al día.
+    public let tablet: PairedTablet
+    public let address: TabletAddress
+    /// Desde otra red, por Tailscale.
+    public let isAway: Bool
+}
+
 /// Averigua dónde está ahora la tablet ya conectada. Prueba primero la última IP, que responde al
 /// instante cuando sigue siendo la misma, y solo busca con Bonjour si no contesta.
 public struct TabletLocator: Sendable {
+    /// Qué hacer si no está en esta red.
+    public enum Away: Sendable, Equatable {
+        case never, onWiFi, always
+    }
+
     private let discovery = Discovery()
 
     public init() {}
 
-    public func locate(_ tablet: PairedTablet, token: String) async throws -> PairedTablet {
-        if try await responds(tablet, token: token) { return tablet }
-        if let found = await discovery.find(serverId: tablet.serverId) {
+    public func locate(_ tablet: PairedTablet, token: String, away: Away = .never) async throws -> LocatedTablet {
+        if try await TabletClient.isTablet(tablet.serverId, at: tablet.address, token: token) {
+            return LocatedTablet(tablet: tablet, address: tablet.address, isAway: false)
+        }
+        // A la vez, para no sumar las dos esperas. Si aparece en esta red, se prefiere.
+        async let remote = remoteAddress(of: tablet, token: token, away: away)
+        if let found = await discovery.find(serverId: tablet.serverId),
+           try await TabletClient.isTablet(tablet.serverId, at: found.address, token: token) {
             var moved = tablet
             moved.address = found.address
             moved.name = found.name
-            if try await responds(moved, token: token) { return moved }
+            return LocatedTablet(tablet: moved, address: moved.address, isAway: false)
+        }
+        if let address = try await remote {
+            return LocatedTablet(tablet: tablet, address: address, isAway: true)
         }
         try Task.checkCancellation()
         throw SyncError.tabletUnreachable
     }
 
-    private func responds(_ tablet: PairedTablet, token: String) async throws -> Bool {
-        do {
-            _ = try await TabletClient(address: tablet.address, token: token, timeout: 4).status()
-            return true
-        } catch SyncError.unauthorized {
-            throw SyncError.unauthorized
-        } catch {
-            return false
-        }
+    private func remoteAddress(of tablet: PairedTablet, token: String, away: Away) async throws -> TabletAddress? {
+        guard away != .never, let address = tablet.remote.flatMap(TabletAddress.init) else { return nil }
+        if away == .onWiFi, await Self.usesCellular() { return nil }
+        return try await TabletClient.isTablet(tablet.serverId, at: address, token: token, timeout: 8) ? address : nil
+    }
+
+    private static func usesCellular() async -> Bool {
+        for await path in NWPathMonitor() { return path.usesInterfaceType(.cellular) }
+        return false
+    }
+
+    /// Vuelve cuando el iPhone pasa a usar datos móviles, o si se cancela.
+    public static func waitForCellular() async {
+        for await path in NWPathMonitor() where path.usesInterfaceType(.cellular) { return }
     }
 }

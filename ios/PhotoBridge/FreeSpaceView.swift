@@ -55,6 +55,7 @@ struct FreeSpaceView: View {
                 if case .found(let removable) = phase, !selection(of: removable).isEmpty {
                     Section("Antes de borrar") {
                         Label("Abre Google Fotos y comprueba que tus fotos están ahí. PhotoBridge no puede saberlo.", systemImage: "checkmark.icloud")
+                        Label("Las capturas van a la carpeta «iPhone Capturas». Google Fotos solo las guarda si activas esa carpeta.", systemImage: "camera.viewfinder")
                         Label("Si usas iCloud Fotos, también se borran de iCloud.", systemImage: "icloud")
                         Label("Quedan 30 días en «Eliminado», salvo que tu iCloud esté lleno: entonces no se pueden recuperar.", systemImage: "trash")
                         Label("Los retratos y lo editado se guardaron como se ven. No podrás deshacer esos cambios.", systemImage: "slider.horizontal.3")

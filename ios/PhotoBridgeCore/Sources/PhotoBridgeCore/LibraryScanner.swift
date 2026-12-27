@@ -74,7 +74,8 @@ public struct LibraryScanner: LibraryScanning {
         options.predicate = NSPredicate(format: "creationDate < %@ AND favorite == NO", date as NSDate)
         var ids: [String] = []
         PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in
-            if asset.canPerform(.delete) { ids.append(asset.localIdentifier) }
+            // De una ráfaga solo se envía la elegida, y no se sabe si borrarla se lleva las demás.
+            if asset.canPerform(.delete), asset.burstIdentifier == nil { ids.append(asset.localIdentifier) }
         }
         return ids
     }
@@ -82,9 +83,17 @@ public struct LibraryScanner: LibraryScanning {
     public func resources(of assetIDs: [String], asSeen: Bool) -> [LibraryResource] {
         var byAsset: [String: [LibraryResource]] = [:]
         PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil).enumerateObjects { asset, _, _ in
+            guard Self.isSent(asset) else { return }
             byAsset[asset.localIdentifier] = Self.files(of: asset, asSeen: asSeen).map(\.resource)
         }
         return assetIDs.flatMap { byAsset[$0] ?? [] }
+    }
+
+    /// Lo mismo que sale al listar la fototeca entera. Al preguntar solo por los cambios llegan también
+    /// las ocultas, las de álbumes compartidos y todas las de una ráfaga.
+    private static func isSent(_ asset: PHAsset) -> Bool {
+        let isLeftover = asset.burstIdentifier != nil && !asset.representsBurst && asset.burstSelectionTypes.isEmpty
+        return !asset.isHidden && !isLeftover && asset.sourceType.contains(.typeUserLibrary)
     }
 
     /// Lo que se envía de un asset, con el recurso de PhotoKit de donde sale.
@@ -98,11 +107,14 @@ public struct LibraryScanner: LibraryScanning {
             asSeen: asSeen,
             isVideo: asset.mediaType == .video,
             isLive: asset.mediaSubtypes.contains(.photoLive),
+            isSlow: asset.mediaSubtypes.contains(.videoHighFrameRate),
             editedAt: asset.adjustmentTimestamp)
         return selection.files.map {
             (LibraryResource(
                 assetID: asset.localIdentifier, filename: $0.filename, edition: selection.edition,
-                createdAt: asset.creationDate), sources[$0.index])
+                createdAt: asset.creationDate, isVideo: asset.mediaType == .video,
+                isScreenshot: !asset.mediaSubtypes.isDisjoint(with: [.photoScreenshot, .videoScreenRecording])),
+             sources[$0.index])
         }
     }
 }
@@ -124,14 +136,20 @@ struct FileSelection {
     let edition: String
     let files: [File]
 
-    init(candidates: [Candidate], asSeen: Bool, isVideo: Bool = false, isLive: Bool = false, editedAt: Date?) {
+    init(candidates: [Candidate], asSeen: Bool, isVideo: Bool = false, isLive: Bool = false, isSlow: Bool = false, editedAt: Date?) {
         func first(_ type: PHAssetResourceType) -> Int? { candidates.firstIndex { $0.type == type } }
 
+        let editedMillis = Int64((editedAt?.timeIntervalSince1970 ?? 0) * 1000)
         var chosen: [File]
-        if asSeen, let render = first(isVideo ? .fullSizeVideo : .fullSizePhoto) {
+        if asSeen, isVideo, isSlow, let video = first(.video) ?? first(.fullSizeVideo) {
+            // Se escribe con el tramo lento incluido. El «1» del final distingue esta versión de la que
+            // se enviaba antes, sin ese tramo.
+            edition = "~pb\(editedMillis * 10 + 1)"
+            chosen = [File(index: video, filename: (candidates[video].filename as NSString).deletingPathExtension + ".MOV")]
+        } else if asSeen, let render = first(isVideo ? .fullSizeVideo : .fullSizePhoto) {
             // Un retrato, o una foto o un video con recortes, filtros o ajustes. iOS llama a todas
             // «FullSizeRender», y pueden ser JPEG aunque el original sea HEIC.
-            edition = "~pb\(Int64((editedAt?.timeIntervalSince1970 ?? 0) * 1000))"
+            edition = "~pb\(editedMillis)"
             let original = candidates[first(isVideo ? .video : .photo) ?? render].filename as NSString
             let type = candidates[render].fileExtension?.uppercased() ?? original.pathExtension
             let name = original.deletingPathExtension

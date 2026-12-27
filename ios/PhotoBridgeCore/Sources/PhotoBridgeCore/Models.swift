@@ -8,15 +8,26 @@ public struct LibraryResource: Sendable, Hashable {
     public let assetID: String
     public let filename: String
     public let createdAt: Date?
+    public let isVideo: Bool
+    /// Capturas y grabaciones de pantalla: en la tablet van en su propia carpeta.
+    public let isScreenshot: Bool
 
-    public init(assetID: String, filename: String, edition: String = "", createdAt: Date?) {
+    public init(
+        assetID: String, filename: String, edition: String = "", createdAt: Date?,
+        isVideo: Bool = false, isScreenshot: Bool = false
+    ) {
         let name = filename as NSString
         let suffix = name.pathExtension.isEmpty ? "" : "." + name.pathExtension
         self.key = assetID + "/" + (edition.isEmpty ? filename : name.deletingPathExtension + edition + suffix)
         self.assetID = assetID
         self.filename = filename
         self.createdAt = createdAt
+        self.isVideo = isVideo
+        self.isScreenshot = isScreenshot
     }
+
+    /// Lleva la marca de una edición: no es el original.
+    var isAsSeen: Bool { !key.hasSuffix("/" + filename) }
 }
 
 /// Un archivo ya copiado a disco, listo para enviar.
@@ -42,13 +53,16 @@ public struct TabletStatus: Codable, Sendable, Equatable {
     public let name: String
     public let freeBytes: Int64
     public let received: Int
+    /// Su dirección de Tailscale, si lo tiene conectado.
+    public let remote: String?
 
-    public init(version: Int, serverId: String, name: String, freeBytes: Int64, received: Int) {
+    public init(version: Int, serverId: String, name: String, freeBytes: Int64, received: Int, remote: String? = nil) {
         self.version = version
         self.serverId = serverId
         self.name = name
         self.freeBytes = freeBytes
         self.received = received
+        self.remote = remote
     }
 }
 
@@ -74,7 +88,7 @@ public struct SyncProgress: Sendable, Equatable {
     public var sentFiles = 0
     public var failedFiles = 0
     public var currentFile: String?
-    /// Avance del archivo actual, de 0 a 1.
+    /// Avance de lo que se está enviando: 1 por cada foto o video.
     public var currentFraction = 0.0
 
     public init() {}
@@ -92,6 +106,8 @@ public enum SyncError: Error, Equatable {
     case tabletFull
     case wrongCode
     case tabletOutdated
+    /// Se acabó el Wi-Fi en un envío fuera de casa sin permiso para gastar datos.
+    case onCellular
     /// El hash que calculó la tablet no coincide con el del iPhone.
     case corrupted
     case server(Int)
@@ -105,7 +121,8 @@ extension SyncError: LocalizedError {
         case .unauthorized: "La tablet ya no reconoce este iPhone. Vuelve a conectarla."
         case .tabletFull: "La tablet no tiene espacio."
         case .wrongCode: "El código no coincide. Mira el que muestra la tablet ahora."
-        case .tabletOutdated: "Actualiza PhotoBridge en la tablet para usar esta función."
+        case .tabletOutdated: "Actualiza PhotoBridge en la tablet: las dos apps tienen que ser de la misma versión."
+        case .onCellular: "El iPhone pasó a datos móviles. Sigue cuando haya Wi-Fi."
         case .corrupted: "El archivo llegó dañado."
         case .server(let status): "La tablet respondió con un error (\(status))."
         }
