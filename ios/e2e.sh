@@ -39,6 +39,9 @@ with open(sys.argv[1], "wb") as file:
 PY
 large_hash=$(shasum -a 256 "$large" | cut -d' ' -f1)
 sim 90 addmedia "$udid" "$photo" "$large" "$(dirname "$0")/PhotoBridgeCore/Tests/PhotoBridgeCoreTests/240fps.mov"
+# La misma en JPEG: para el atajo hace falta una foto que tarde algo en enviarse.
+heavy="$out/pesada.jpg"
+sips -s format jpeg -s formatOptions best "$large" --out "$heavy" > /dev/null
 rm "$large"
 sim 90 install "$udid" "$app"
 sim 60 privacy "$udid" grant photos "$bundle"
@@ -90,7 +93,7 @@ sleep 15
 sim 120 io "$udid" screenshot "$out/sin-novedades.png"
 # Lo que hace la acción de Atajos, sin la app abierta por el usuario: una foto nueva tiene que llegar.
 # La crea la app: a estas alturas «simctl addmedia» a veces se cuelga.
-SIMCTL_CHILD_PB_EDITED="$seen:$original" SIMCTL_CHILD_PB_SHORTCUT=1 sim 120 launch --terminate-running-process --stderr="$out/atajo.log" "$udid" "$bundle"
+SIMCTL_CHILD_PB_EDITED="$original:$heavy" SIMCTL_CHILD_PB_SHORTCUT=1 sim 120 launch --terminate-running-process --stderr="$out/atajo.log" "$udid" "$bundle"
 for _ in $(seq 40); do grep -q "PB_SHORTCUT: .*\.$" "$out/atajo.log" && break; sleep 1; done
 grep PB_ "$out/atajo.log" || true
 sim 120 io "$udid" screenshot "$out/atajo.png"
@@ -117,4 +120,4 @@ sleep 12
 sim 120 io "$udid" screenshot "$out/liberar-espacio.png"
 [ "$(received)" = "$last" ] || { echo "::error::reenvió archivos que ya estaban"; exit 1; }
 say "OK: $last archivos"
-rm -r "${out:?}/received"
+rm -r "${out:?}/received" "$heavy"

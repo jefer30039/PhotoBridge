@@ -57,7 +57,7 @@ enum SlowMotion {
 
     @concurrent
     static func write(_ source: URL, pieces: [Piece], to output: URL) async throws {
-        guard let first = pieces.first, let last = pieces.last else { throw CocoaError(.fileReadCorruptFile) }
+        guard let start = pieces.first?.target.start, let last = pieces.last else { throw CocoaError(.fileReadCorruptFile) }
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
 
@@ -70,6 +70,9 @@ enum SlowMotion {
         let reader = try AVAssetReader(asset: asset)
         let frames = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
         reader.add(frames)
+        // Sin descomprimir, llegan con el tiempo interno del archivo, que no siempre empieza en cero.
+        let edit = try await track.load(.segments).first { !$0.isEmpty }?.timeMapping
+        let offset = edit.map { $0.target.start - $0.source.start } ?? .zero
         let video = AVAssetWriterInput(
             mediaType: .video, outputSettings: nil, sourceFormatHint: try await track.load(.formatDescriptions).first)
         video.transform = try await track.load(.preferredTransform)
@@ -79,7 +82,7 @@ enum SlowMotion {
         var readers = [reader]
         var lanes = [Lane(input: video, next: {
             while let sample = frames.copyNextSampleBuffer() {
-                if sample.numSamples > 0 { return try retimed(sample, pieces) }
+                if sample.numSamples > 0 { return try retimed(sample, by: offset, pieces) }
             }
             return nil
         })]
@@ -91,17 +94,25 @@ enum SlowMotion {
 
         for reader in readers where !reader.startReading() { throw reader.error ?? CocoaError(.fileReadUnknown) }
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-        writer.startSession(atSourceTime: first.target.start)
+        writer.startSession(atSourceTime: start)
+        let clock = ContinuousClock(), began = clock.now
+        var naps = 0, asleep = Duration.zero, reading = Duration.zero, first = Duration.zero
         do {
             while !lanes.isEmpty {
                 try Task.checkCancellation()
                 guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
                 // El que escribe espera a que avancen los dos: se le da al que pueda recibir.
                 guard let index = lanes.firstIndex(where: \.input.isReadyForMoreMediaData) else {
+                    let from = clock.now
                     try await Task.sleep(for: .milliseconds(5))
+                    naps += 1; asleep += clock.now - from
                     continue
                 }
-                if let sample = try lanes[index].next() {
+                let from = clock.now
+                let next = try lanes[index].next()
+                reading += clock.now - from
+                if first == .zero { first = clock.now - began }
+                if let sample = next {
                     guard lanes[index].input.append(sample) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
                 } else {
                     lanes.remove(at: index).input.markAsFinished()
@@ -113,6 +124,7 @@ enum SlowMotion {
             writer.cancelWriting()
             throw error
         }
+        print("DIAG bucle", clock.now - began, "siestas", naps, asleep, "leyendo", reading, "primera", first)
         writer.endSession(atSourceTime: last.target.end)
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
@@ -125,14 +137,15 @@ enum SlowMotion {
 
     private static let timescale: CMTimeScale = 24_000
 
-    private static func retimed(_ sample: CMSampleBuffer, _ pieces: [Piece]) throws -> CMSampleBuffer {
+    private static func retimed(_ sample: CMSampleBuffer, by offset: CMTime, _ pieces: [Piece]) throws -> CMSampleBuffer {
         let timing = try sample.sampleTimingInfos().map { info in
-            let start = shown(info.presentationTimeStamp, in: pieces)
-            let end = info.duration.isNumeric ? shown(info.presentationTimeStamp + info.duration, in: pieces) : nil
+            let time = info.presentationTimeStamp + offset
+            let start = shown(time, in: pieces)
+            let end = info.duration.isNumeric ? shown(time + info.duration, in: pieces) : nil
             return CMSampleTimingInfo(
                 duration: end.map { $0 - start } ?? .invalid,
                 presentationTimeStamp: start,
-                decodeTimeStamp: shown(info.decodeTimeStamp, in: pieces))
+                decodeTimeStamp: shown(info.decodeTimeStamp + offset, in: pieces))
         }
         return try CMSampleBuffer(copying: sample, withNewTiming: timing)
     }

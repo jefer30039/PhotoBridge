@@ -54,9 +54,9 @@ struct SlowMotionTests {
         print("DIAG escrito", written.map(\.seconds))
         #expect(original.count == 240)
         #expect(written.count == 240)
-        for index in [0, 30, 120, 200] {
+        for index in original.indices {
             let expected = SlowMotion.shown(time(original[index].seconds), in: timeline.pieces).seconds
-            #expect(abs(written[index].seconds - expected) < 0.02)
+            #expect(abs(written[index].seconds - expected) < 0.001)
         }
 
         let metadata = try await result.load(.metadata).compactMap { $0.identifier?.rawValue }
