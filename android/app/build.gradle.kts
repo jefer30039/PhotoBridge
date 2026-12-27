@@ -19,6 +19,15 @@ android {
         versionCode = version.split('.').fold(0) { code, part -> code * 100 + part.toInt() }
         versionName = version
     }
+    buildTypes {
+        // La que se entrega: la de depuración va mucho más lenta. Lleva la misma firma para instalarse encima.
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -8,6 +8,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -35,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +114,9 @@ fun HomeScreen(app: PhotoBridgeApp) {
     val top = insets.calculateTopPadding()
     val bottom = insets.calculateBottomPadding()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val menu = animateFloatAsState(if (menuOpen) 1f else 0f, spring(0.8f, 380f, 0.001f), label = "menú")
+    // Mientras el menú se abre o se cierra, lo de detrás se queda quieto: si no, habría que rehacer su cristal.
+    val menuMoving by remember(menuOpen) { derivedStateOf { menu.value != if (menuOpen) 1f else 0f } }
     val behindMenu = if (menuOpen) Modifier.clearAndSetSemantics {} else Modifier
 
     Box(Modifier.fillMaxSize()) {
@@ -123,7 +129,7 @@ fun HomeScreen(app: PhotoBridgeApp) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Status(phase, state, arrival, newest.firstOrNull()?.receivedAt)
+                Status(phase, state, arrival, newest.firstOrNull()?.receivedAt, still = menuMoving)
                 AnimatedVisibility(phase == Phase.Pairing) {
                     PairingCode(code, address, Modifier.padding(top = 24.dp))
                 }
@@ -160,7 +166,7 @@ fun HomeScreen(app: PhotoBridgeApp) {
         ) { if (state is ServerState.On) ServerService.stop(context) else turnOn() }
 
         OptionsMenu(
-            menuOpen, { menuOpen = it }, options, backdrop,
+            menuOpen, { menuOpen = it }, menu, options, backdrop,
             canPair = address != null,
             onLog = { sheet = Sheet.Log },
             onPair = { sheet = Sheet.Pairing },
@@ -176,8 +182,8 @@ fun HomeScreen(app: PhotoBridgeApp) {
 }
 
 @Composable
-private fun Status(phase: Phase, state: ServerState, arrival: Arrival?, newestAt: Long?) {
-    StatusIcon(phase)
+private fun Status(phase: Phase, state: ServerState, arrival: Arrival?, newestAt: Long?, still: Boolean) {
+    StatusIcon(phase, still)
     Spacer(Modifier.height(16.dp))
     ChangingText(title(phase, arrival?.count ?: 0)) {
         Text(

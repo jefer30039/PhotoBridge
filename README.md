@@ -28,7 +28,7 @@ Las dos apps llevan siempre la misma versión, la de `version.xcconfig`.
 cd android
 ./gradlew :server:test                 # pruebas del protocolo
 ./gradlew :storage:connectedDebugAndroidTest  # pruebas con la galería, en un emulador
-./gradlew :app:installDebug            # instala en la tablet conectada por USB
+./gradlew :app:installRelease          # instala en la tablet conectada por USB (la de depuración va lenta)
 ./gradlew :devserver:run --args="/tmp/recibidas 8765 123456"
 ```
 

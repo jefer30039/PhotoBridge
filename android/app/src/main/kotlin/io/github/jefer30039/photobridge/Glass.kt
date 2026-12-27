@@ -16,8 +16,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,13 +33,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -82,14 +90,14 @@ fun Modifier.glass(
     backdrop: Backdrop,
     shape: () -> Shape,
     surface: () -> Color,
-    blur: () -> Dp = { 3.dp },
+    blur: Dp = 3.dp,
     touch: Touch? = null,
     exported: LayerBackdrop? = null,
 ): Modifier = drawBackdrop(
     backdrop, shape,
     effects = {
         vibrancy()
-        blur(blur().toPx())
+        blur(blur.toPx())
         lens(12.dp.toPx(), 24.dp.toPx())
     },
     shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.12f)) },
@@ -97,6 +105,17 @@ fun Modifier.glass(
     exportedBackdrop = exported,
     onDrawSurface = { drawRect(surface()) },
 )
+
+/** La pantalla vista desde un sitio fijo: lo que hay encima se puede mover sin volver a dibujar el cristal. */
+@Stable
+class StillBackdrop(private val screen: LayerBackdrop) : Backdrop {
+    var offset by mutableStateOf(Offset.Zero)
+    override val isCoordinatesDependent = false
+
+    override fun DrawScope.drawBackdrop(
+        density: Density, coordinates: LayoutCoordinates?, layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) = translate(-offset.x, -offset.y) { drawLayer(screen.graphicsLayer) }
+}
 
 /** El dedo sobre un cristal: lo hincha, tira de él y deja un brillo. */
 @Stable
@@ -250,8 +269,10 @@ fun GlassSwitch(on: () -> Boolean, onSwitch: (Boolean) -> Unit, backdrop: Backdr
                     shape = { CircleShape },
                     effects = {
                         val pressed = press.value.coerceIn(0f, 1f)
-                        blur(8.dp.toPx() * (1 - pressed))
-                        lens(5.dp.toPx() * pressed, 10.dp.toPx() * pressed, chromaticAberration = true)
+                        if (pressed > 0f) {
+                            blur(8.dp.toPx() * (1 - pressed))
+                            lens(5.dp.toPx() * pressed, 10.dp.toPx() * pressed, chromaticAberration = true)
+                        }
                     },
                     highlight = { Highlight.Ambient.copy(alpha = press.value.coerceIn(0f, 1f)) },
                     shadow = { Shadow(radius = 4.dp, color = Color.Black.copy(alpha = 0.08f)) },
@@ -260,6 +281,8 @@ fun GlassSwitch(on: () -> Boolean, onSwitch: (Boolean) -> Unit, backdrop: Backdr
                         scaleX = 1f + 0.5f * press.value
                         scaleY = 1f + 0.5f * press.value
                     },
+                    // En reposo es blanco y no deja ver nada.
+                    onDrawBackdrop = { draw -> if (press.value > 0f) draw() },
                     onDrawSurface = { drawRect(Color.White.copy(alpha = 1f - press.value.coerceIn(0f, 1f) * if (blurs) 1f else 0.3f)) },
                 )
                 .size(40.dp, 24.dp),

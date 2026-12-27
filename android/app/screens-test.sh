@@ -40,7 +40,7 @@ wait $video || true
 adb pull /sdcard/video.mp4 "$out/video.mp4" >/dev/null || true
 
 # El cristal: el menú se abre desde el botón, y el interruptor cambia una sola vez al tocar la fila o él mismo.
-starts_on_boot() { adb shell run-as $package cat shared_prefs/autostart.xml 2>/dev/null | grep -q 'onBoot" value="true"'; }
+starts_on_boot() { adb shell su 0 cat /data/data/$package/shared_prefs/autostart.xml 2>/dev/null | grep -q 'onBoot" value="true"'; }
 adb shell screenrecord --time-limit 25 --bit-rate 6000000 /sdcard/menu.mp4 & video=$!
 sleep 2
 tap "Opciones$"; see "Encender al iniciar la tablet"; read -r _ y _ <<< "$node"
@@ -59,6 +59,7 @@ adb pull /sdcard/menu.mp4 "$out/menu.mp4" >/dev/null || true
 tap "Opciones$"; see "Versión $(sed -n 's/^MARKETING_VERSION = //p' "$photos/../version.xcconfig")$"; shot 06-menu
 tap "Registro$"; see "3 archivos recibidos"; see "(Hoy|Ayer)$"; see "IMG_0003.MOV"; shot 07-registro
 tap "Cerrar$"; sleep 1
+[ -z "$(find_node 'Versión ')" ] || fail "el menú cerrado sigue ahí"
 tap "Opciones$"; tap "Conectar un iPhone"; see "\d( \d){5}$"; shot 08-conectar-otro
 adb shell input keyevent BACK; sleep 1
 

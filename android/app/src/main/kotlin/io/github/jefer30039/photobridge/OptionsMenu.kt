@@ -10,8 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -35,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,19 +44,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.core.net.toUri
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 /** Cuándo se enciende sola. */
@@ -109,21 +114,27 @@ fun rememberOptions(): Options {
     return options
 }
 
-/** El botón «···» se estira hasta convertirse en el menú. Va en la misma ventana: el cristal la necesita detrás. */
+/**
+ * El menú sale del botón «···». Va en la misma ventana: el cristal la necesita detrás.
+ *
+ * Para que se abra fluido, el cristal se dibuja una sola vez, a su tamaño final, y lo que se anima es esa
+ * imagen: rehacer el desenfoque en cada fotograma es demasiado para muchos teléfonos. Por lo mismo, el
+ * contenido está siempre creado; cerrado no se coloca, así que ni se ve, ni se toca, ni lo lee TalkBack.
+ */
 @Composable
 fun OptionsMenu(
-    open: Boolean, onOpen: (Boolean) -> Unit, options: Options, backdrop: Backdrop,
+    open: Boolean, onOpen: (Boolean) -> Unit, progress: State<Float>, options: Options, screen: LayerBackdrop,
     canPair: Boolean, onLog: () -> Unit, onPair: () -> Unit, insets: PaddingValues,
 ) {
-    val progress = animateFloatAsState(if (open) 1f else 0f, spring(0.8f, 380f, 0.001f), label = "menú")
-    val showsMenu by remember { derivedStateOf { progress.value > 0.01f } }
+    val visible by remember { derivedStateOf { progress.value > 0f } }
+    val behind = remember(screen) { StillBackdrop(screen) }
     val inside = rememberLayerBackdrop()
     val touch = rememberTouch()
     val closed = glassColor()
     val opened = menuColor()
-    val padding = PaddingValues(
-        start = 12.dp, end = 12.dp, top = insets.calculateTopPadding() + 12.dp, bottom = insets.calculateBottomPadding() + 12.dp,
-    )
+    val top = insets.calculateTopPadding() + 12.dp
+    // A la izquierda y abajo, sitio para la sombra: lo que se anima se recorta en su borde.
+    val padding = PaddingValues(start = 24.dp, end = 12.dp, top = top, bottom = insets.calculateBottomPadding() + 28.dp)
 
     BackHandler(open) { onOpen(false) }
     Box(Modifier.fillMaxSize()) {
@@ -131,40 +142,41 @@ fun OptionsMenu(
             // Tocar fuera lo cierra.
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onOpen(false) } })
         }
-        Layout(
-            content = {
-                Box(
-                    if (open) Modifier else Modifier
-                        .then(touch.gesture)
-                        .clickable(null, null, role = Role.Button) { onOpen(true) },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(painterResource(R.drawable.ic_more_horiz), "Opciones".takeUnless { open }) }
-                if (open || showsMenu) MenuItems(options, inside, canPair, { onOpen(false); onLog() }, { onOpen(false); onPair() })
-            },
-            Modifier.align(Alignment.TopEnd).padding(padding)
-                .glass(
-                    backdrop,
-                    shape = { RoundedCornerShape(lerp(24.dp, 30.dp, progress.value.coerceIn(0f, 1f))) },
-                    surface = { lerp(closed, opened, progress.value.coerceIn(0f, 1f)) },
-                    blur = { lerp(3.dp, 14.dp, progress.value.coerceIn(0f, 1f)) },
-                    touch = touch,
-                    exported = inside,
-                )
+        Box(
+            Modifier.align(Alignment.TopEnd)
+                .layout { measurable, constraints ->
+                    val menu = measurable.measure(constraints)
+                    behind.offset = Offset(
+                        (constraints.maxWidth - menu.width + 24.dp.roundToPx()).toFloat(), top.roundToPx().toFloat(),
+                    )
+                    layout(menu.width, menu.height) {
+                        if (open || visible) menu.placeWithLayer(0, 0) {
+                            val at = progress.value
+                            alpha = (at * 2.5f).coerceIn(0f, 1f)
+                            scaleX = lerp(0.2f, 1f, at)
+                            scaleY = scaleX
+                            transformOrigin = TransformOrigin(1 - 36.dp.toPx() / size.width, (top + 24.dp).toPx() / size.height)
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }
+                    }
+                }
+                .padding(padding)
+                .glass(behind, { RoundedCornerShape(30.dp) }, { opened }, blur = 14.dp, exported = inside)
                 .then(if (open) Modifier.pointerInput(Unit) { detectTapGestures {} } else Modifier),
-        ) { parts, constraints ->
-            val size = 48.dp.roundToPx()
-            val button = parts[0].measure(Constraints.fixed(size, size))
-            val menu = parts.getOrNull(1)?.measure(
-                Constraints(maxWidth = minOf(312.dp.roundToPx(), constraints.maxWidth), maxHeight = constraints.maxHeight),
-            )
-            val at = progress.value
-            val width = lerp(size, menu?.width ?: size, at).coerceIn(size, constraints.maxWidth)
-            val height = lerp(size, menu?.height ?: size, at).coerceIn(size, constraints.maxHeight)
-            layout(width, height) {
-                menu?.placeWithLayer(width - menu.width, 0) { alpha = ((at - 0.35f) / 0.65f).coerceIn(0f, 1f) }
-                button.placeWithLayer(width - size, 0) { alpha = (1 - at * 2.5f).coerceIn(0f, 1f) }
-            }
-        }
+        ) { MenuItems(options, inside, canPair, { onOpen(false); onLog() }, { onOpen(false); onPair() }) }
+        // Encima del menú: mientras se cierra, el botón ya se puede volver a tocar.
+        Box(
+            Modifier.align(Alignment.TopEnd)
+                .graphicsLayer { alpha = (1 - progress.value * 2.5f).coerceIn(0f, 1f) }
+                .padding(padding)
+                .glass(screen, { CircleShape }, { closed }, touch = touch)
+                .then(
+                    if (open) Modifier.clearAndSetSemantics {}
+                    else touch.gesture.clickable(null, null, role = Role.Button) { onOpen(true) },
+                )
+                .size(48.dp),
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(R.drawable.ic_more_horiz), "Opciones") }
     }
 }
 

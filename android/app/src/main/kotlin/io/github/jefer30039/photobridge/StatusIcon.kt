@@ -24,7 +24,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -42,7 +47,7 @@ private val Orange = Color(0xFFFF9500)
 
 /** El estado de un vistazo. Con las animaciones de Android desactivadas, se queda quieto. */
 @Composable
-fun StatusIcon(phase: Phase) {
+fun StatusIcon(phase: Phase, still: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val tint by animateColorAsState(
         when (phase) {
@@ -54,7 +59,7 @@ fun StatusIcon(phase: Phase) {
         tween(400), label = "color",
     )
     Box(Modifier.size(152.dp), contentAlignment = Alignment.Center) {
-        AnimatedVisibility(phase == Phase.Ready, enter = fadeIn(tween(600)), exit = fadeOut()) { Waves(tint) }
+        AnimatedVisibility(phase == Phase.Ready, enter = fadeIn(tween(600)), exit = fadeOut()) { Waves(tint, still) }
         AnimatedContent(
             symbol(phase),
             transitionSpec = {
@@ -64,7 +69,7 @@ fun StatusIcon(phase: Phase) {
             contentAlignment = Alignment.Center,
             label = "icono",
         ) { icon ->
-            if (icon == null) FallingArrow(tint) else Icon(painterResource(icon), null, Modifier.size(76.dp), tint)
+            if (icon == null) FallingArrow(tint, still) else Icon(painterResource(icon), null, Modifier.size(76.dp), tint)
         }
     }
 }
@@ -80,11 +85,24 @@ private fun symbol(phase: Phase): Int? = when (phase) {
     Phase.Failed -> R.drawable.ic_warning
 }
 
+/** De 0 a 1 una y otra vez. Con [still] se detiene, y luego sigue desde donde estaba. */
+@Composable
+private fun rememberLoop(millis: Int, still: Boolean): State<Float> {
+    val time = rememberInfiniteTransition(label = "bucle")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(millis, easing = LinearEasing)), label = "bucle")
+    val shown = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(time, still) {
+        if (still) return@LaunchedEffect
+        val shift = shown.floatValue - time.value + 1f
+        snapshotFlow { time.value }.collect { shown.floatValue = (it + shift) % 1f }
+    }
+    return shown
+}
+
 /** Ondas suaves: está atenta a que llegue algo. */
 @Composable
-private fun Waves(color: Color) {
-    val time by rememberInfiniteTransition(label = "ondas")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(3_600, easing = LinearEasing)), label = "ondas")
+private fun Waves(color: Color, still: Boolean) {
+    val time by rememberLoop(3_600, still)
     Canvas(Modifier.fillMaxSize()) {
         for (wave in 0..1) {
             val progress = (time + wave * 0.5f) % 1f
@@ -99,9 +117,8 @@ private fun Waves(color: Color) {
  * en el centro: ahí se queda con las animaciones desactivadas.
  */
 @Composable
-private fun FallingArrow(color: Color) {
-    val time by rememberInfiniteTransition(label = "flecha")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(1_500, easing = LinearEasing)), label = "flecha")
+private fun FallingArrow(color: Color, still: Boolean) {
+    val time by rememberLoop(1_500, still)
     Canvas(Modifier.size(64.dp)) {
         val width = 5.dp.toPx()
         drawCircle(color, (size.minDimension - width) / 2, style = Stroke(width))
