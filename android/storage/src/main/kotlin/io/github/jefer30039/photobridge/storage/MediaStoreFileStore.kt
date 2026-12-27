@@ -13,6 +13,7 @@ import io.github.jefer30039.photobridge.server.PendingFile
 import io.github.jefer30039.photobridge.server.assetOf
 import io.github.jefer30039.photobridge.server.editionOf
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,15 +45,30 @@ class MediaStoreFileStore(
 
     override fun freeBytes() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
 
-    override suspend fun create(file: IncomingFile): PendingFile {
-        val uri = gallery.insert(file.filename, file.createdAtMillis, uniqueTag = file.sha256.take(8))
-        val output = try {
-            resolver.openOutputStream(uri, "w") ?: throw IOException("no se pudo abrir $uri")
-        } catch (e: Exception) {
-            gallery.delete(uri)
-            throw e
-        }
-        return MediaStorePendingFile(uri, output, file)
+    override suspend fun create(file: IncomingFile, resumable: Boolean): PendingFile {
+        val uri = gallery.insert(
+            file.filename, file.createdAtMillis, uniqueTag = file.sha256.take(8),
+            album = if (file.isScreenshot) Gallery.SCREENSHOTS else Gallery.ALBUM,
+        )
+        val partial = PartialFile(file.key, file.sha256, uri.toString(), file.filename, file.createdAtMillis)
+        if (resumable) dao.save(partial)
+        return MediaStorePendingFile(partial)
+    }
+
+    override suspend fun resume(key: String, sha256: String): PendingFile? {
+        val partial = dao.partial(key) ?: return null
+        val file = MediaStorePendingFile(partial)
+        if (partial.sha256 == sha256 && file.size() > 0) return file
+        file.discard()
+        return null
+    }
+
+    override suspend fun adopt(key: String, sha256: String): Boolean {
+        val copies = dao.withContent(sha256)
+        // Aunque ya no esté: si se liberó espacio en Android, tampoco hay que volver a enviarla.
+        val known = copies.firstOrNull { isPresent(it) } ?: copies.firstOrNull() ?: return false
+        dao.save(known.copy(key = key))
+        return true
     }
 
     override suspend fun retireOthers(current: List<String>): Int = galleryLock.withLock {
@@ -66,14 +82,15 @@ class MediaStoreFileStore(
         if (others.isEmpty()) return 0
 
         // Antes de quitar nada, la vigente tiene que estar entera y a la vista.
-        val joined = joinedFile(asset + edition)
         val arrived = byEdition[edition].orEmpty()
-            .filter { joined != null || gallery.exists(it.uri.toUri()) }
+            .filter { isPresent(it) }
             .mapTo(HashSet()) { it.key }
         if (!arrived.containsAll(current)) return 0
 
         return others.count { (other, files) ->
             try {
+                // Se reconoció el mismo contenido con otra clave, que usa este mismo archivo.
+                if (files.any { dao.withUri(it.uri).any { other -> other !in files } }) return@count false
                 (files.map { it.uri.toUri() } + listOfNotNull(joinedFile(asset + other)))
                     .filter(gallery::exists)
                     .forEach(gallery::trash)
@@ -92,7 +109,9 @@ class MediaStoreFileStore(
         files.map { CheckedFile(it.key, it.size, it.receivedAt, present = isPresent(it)) }
     }
 
-    private suspend fun isPresent(file: ReceivedFile): Boolean {
+    private suspend fun isPresent(file: ReceivedFile) = dao.withUri(file.uri).any { isPresentAs(it) }
+
+    private suspend fun isPresentAs(file: ReceivedFile): Boolean {
         val loose = file.uri.toUri()
         if (gallery.exists(loose)) return gallery.size(loose) == file.size
         // Si es la mitad de una Live Photo, está dentro del archivo unido, que ya se comprobó.
@@ -110,27 +129,35 @@ class MediaStoreFileStore(
         dao.livePhoto(livePhoto)?.uri?.toUri()?.takeIf(gallery::exists)
 
     private inner class MediaStorePendingFile(
-        private val uri: Uri,
-        override val output: OutputStream,
-        private val file: IncomingFile,
+        private val file: PartialFile,
     ) : PendingFile {
+        private val uri = file.uri.toUri()
+
+        override fun append(): OutputStream =
+            resolver.openOutputStream(uri, "wa") ?: throw IOException("no se pudo abrir $uri")
+
+        override fun read(): InputStream = resolver.openInputStream(uri) ?: throw IOException("no se pudo leer $uri")
+
+        override fun size() = gallery.size(uri) ?: 0
+
         override suspend fun commit(size: Long) {
-            gallery.publish(uri, file.createdAtMillis)
+            gallery.publish(uri, file.createdAt)
             val received = ReceivedFile(
                 key = file.key,
                 sha256 = file.sha256,
-                name = gallery.name(uri) ?: file.filename,
+                name = gallery.name(uri) ?: file.name,
                 uri = uri.toString(),
                 size = size,
                 receivedAt = System.currentTimeMillis(),
             )
             dao.save(received)
+            dao.forgetPartial(file.key)
             onReceived(received)
         }
 
         override suspend fun discard() {
-            runCatching { output.close() }
             gallery.delete(uri)
+            dao.forgetPartial(file.key)
         }
     }
 }

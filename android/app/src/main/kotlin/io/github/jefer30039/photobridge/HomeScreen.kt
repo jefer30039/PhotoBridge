@@ -85,6 +85,8 @@ fun HomeScreen(app: PhotoBridgeApp) {
     val newest by remember { app.received.observeLatest(1) }.collectAsStateWithLifecycle(emptyList())
     val remaining by app.livePhotos.remaining.collectAsStateWithLifecycle()
     val joinProblem by remember { app.received.observeJoinProblem() }.collectAsStateWithLifecycle(null)
+    val lastSeen by app.contact.lastSeen.collectAsStateWithLifecycle()
+    val silentDays = ContactWatch.silentDays(lastSeen, currentMinute())
     val options = rememberOptions()
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
 
@@ -138,6 +140,7 @@ fun HomeScreen(app: PhotoBridgeApp) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Note(remaining > 0, R.drawable.ic_motion_photos_on, "Uniendo Live Photos, faltan $remaining. Deja la app abierta.")
+                    Note(silentDays != null, R.drawable.ic_warning, "Hace ${silentDays ?: 0} días que el iPhone no se conecta.")
                     Note(joinProblem != null, R.drawable.ic_warning, "Live Photo sin unir: ${joinProblem.orEmpty()}")
                     Note(options.whileCharging, R.drawable.ic_bolt, "Se enciende sola mientras carga en el Wi-Fi.")
                     Note(options.onBoot, R.drawable.ic_restart_alt, "Se enciende sola al iniciar la tablet.")

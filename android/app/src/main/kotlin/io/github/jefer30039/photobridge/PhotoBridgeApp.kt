@@ -11,6 +11,8 @@ import io.github.jefer30039.photobridge.server.TokenStore
 import io.github.jefer30039.photobridge.storage.LivePhotoJoiner
 import io.github.jefer30039.photobridge.storage.MediaStoreFileStore
 import io.github.jefer30039.photobridge.storage.ReceivedDatabase
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +32,7 @@ class PhotoBridgeApp : Application() {
             livePhotos.onReceived(file)
         }
     }
+    val contact by lazy { ContactWatch(this) }
     val pairing by lazy { Pairing(PreferencesTokenStore(preferences)) }
 
     val serverId: String by lazy {
@@ -44,7 +47,21 @@ class PhotoBridgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         livePhotos.joinEarlier()
+        // Al actualizar desde una versión que no lo anotaba, se cuenta desde ahora.
+        if (pairing.isPaired && contact.lastSeen.value == 0L) contact.seen()
+        contact.schedule()
     }
+
+    /** La dirección de Tailscale, si está conectado: sirve para llegar aquí desde otra red. */
+    fun remoteAddress(): String? = runCatching {
+        NetworkInterface.getNetworkInterfaces().asSequence()
+            // El rango también lo usan los operadores en los datos móviles: solo vale en una VPN.
+            .filter { it.name.startsWith("tun") && it.isUp }
+            .flatMap { it.inetAddresses.asSequence() }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { it.address[0].toInt() == 100 && it.address[1].toInt() and 0xC0 == 64 }
+            ?.hostAddress
+    }.getOrNull()
 
     val serverState = MutableStateFlow<ServerState>(ServerState.Off)
 

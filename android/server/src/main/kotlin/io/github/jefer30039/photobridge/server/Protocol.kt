@@ -5,8 +5,10 @@ import kotlinx.serialization.Serializable
 /**
  * 2: el iPhone puede enviar versiones editadas y decir cuál es la vigente (`/v1/current`).
  * 3: puede preguntar qué archivos siguen aquí antes de borrarlos del iPhone (`/v1/check`).
+ * 4: la tablet demuestra quién es antes de recibir el token (`/v1/hello`), reconoce lo que ya tiene y
+ *    sigue los envíos cortados (`/v1/begin`).
  */
-const val PROTOCOL_VERSION = 3
+const val PROTOCOL_VERSION = 4
 const val DEFAULT_PORT = 8765
 const val SERVICE_TYPE = "_photobridge._tcp"
 
@@ -18,7 +20,27 @@ data class StatusResponse(
     val name: String,
     val freeBytes: Long,
     val received: Int,
+    /** Dónde encontrarla fuera de casa: su dirección de Tailscale, si está conectado. */
+    val remote: String? = null,
 )
+
+/** [nonce] es distinto cada vez, para que una respuesta vieja no sirva. */
+@Serializable
+data class HelloRequest(val nonce: String)
+
+/** Una prueba por cada iPhone conectado: el suyo solo puede calcularla quien conoce su token. */
+@Serializable
+data class HelloResponse(val serverId: String, val proofs: List<String>)
+
+@Serializable
+data class BeginRequest(val key: String, val sha256: String)
+
+/** Si [stored], no hace falta enviarlo. Si no, [offset] es cuánto llegó ya. */
+@Serializable
+data class BeginResponse(val stored: Boolean, val offset: Long = 0)
+
+@Serializable
+data class PartResponse(val offset: Long)
 
 @Serializable
 data class PairRequest(val code: String, val device: String = "iPhone")

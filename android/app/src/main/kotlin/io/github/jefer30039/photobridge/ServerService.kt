@@ -165,7 +165,10 @@ class ServerService : LifecycleService() {
         var attempt = 0
         while (true) {
             try {
-                return PhotoBridgeServer(app.store, app.pairing, app.serverId, app.deviceName, ::holdLocks)
+                return PhotoBridgeServer(
+                    app.store, app.pairing, app.serverId, app.deviceName,
+                    onUpload = ::holdLocks, onContact = { app.contact.seen() }, remoteAddress = app::remoteAddress,
+                )
                     .engine(DEFAULT_PORT)
                     .also { it.start(wait = false) }
             } catch (e: BindException) {
@@ -301,7 +304,7 @@ class ServerService : LifecycleService() {
         private const val QUIET_MILLIS = 2 * 60 * 1000L
         private const val MAX_UPLOAD_MILLIS = 60 * 60 * 1000L
 
-        private fun openApp(context: Context) = PendingIntent.getActivity(
+        fun openApp(context: Context) = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
 

@@ -67,7 +67,8 @@ class LivePhotoJoiner(
 
         var joined = known?.uri?.toUri()?.takeIf(gallery::exists)
         // Si alguien ya borró una de las dos en la galería, no hay nada que unir.
-        if (joined == null && !(hasPhoto && hasVideo)) return
+        // Se anota para no volver a mirarla, y así tampoco se queda un aviso de cuando no se pudo unir.
+        if (joined == null && !(hasPhoto && hasVideo)) return dao.save(LivePhoto(id, null, problem = null, finished = true))
         try {
             if (joined == null) {
                 joined = create(photo, video, read(video))

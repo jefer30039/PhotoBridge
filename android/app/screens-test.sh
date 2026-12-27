@@ -63,6 +63,23 @@ tap "Cerrar$"; sleep 1
 tap "Opciones$"; tap "Conectar un iPhone"; see "\d( \d){5}$"; shot 08-conectar-otro
 adb shell input keyevent BACK; sleep 1
 
+# Un video cortado sigue donde iba, y la misma foto con otro identificador no se vuelve a pedir.
+code_of() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+key_of() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
+begin() { curl -sf -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "{\"key\":\"$1\",\"sha256\":\"$2\"}" $base/begin; }
+head -c 3000000 /dev/urandom > "$out/largo.mov"; sum=$(sha256sum "$out/largo.mov" | cut -d' ' -f1)
+part() { # desde y hasta
+  head -c "$2" "$out/largo.mov" | tail -c +$(($1 + 1)) | code_of -T - -H "Authorization: Bearer $token" -H "X-Filename: IMG_0009.MOV" \
+    -H "X-Sha256: $sum" -H "X-Offset: $1" -H "X-Size: 3000000" "$base/files/$(key_of largo/L0/001/IMG_0009.MOV)"
+}
+[ "$(part 0 1000000)" = 202 ] || fail "no aceptó la primera parte"
+adb shell am force-stop $package; open_app; tap "Recibir fotos$"
+for _ in $(seq 10); do responds && break; sleep 1; done
+begin largo/L0/001/IMG_0009.MOV "$sum" | grep -q '"offset":1000000' || fail "no recuerda lo que llegó antes de cerrarse"
+[ "$(part 1000000 3000000)" = 201 ] || fail "no siguió el envío cortado"
+begin otro/L0/001/IMG_0009.MOV "$sum" | grep -q '"stored":true' || fail "no reconoció el mismo contenido"
+rm "$out/largo.mov"
+
 adb shell cmd uimode night yes; sleep 2
 shot 09-oscuro
 tap "Opciones$"; shot 10-oscuro-menu
@@ -77,6 +94,19 @@ adb shell wm size reset; adb shell wm density reset; sleep 2
 adb shell settings put system font_scale 1.5; sleep 2; shot 13-letra-grande
 tap "Opciones$"; shot 14-letra-grande-menu; adb shell input keyevent BACK
 adb shell settings put system font_scale 1.0; sleep 2
+
+# Si el iPhone lleva días sin conectarse, avisa.
+adb shell cmd jobscheduler run -f $package 2 >/dev/null; sleep 2
+! adb shell dumpsys notification --noredact | grep -q "que el iPhone no se conecta" || fail "avisó antes de tiempo"
+adb shell settings put global auto_time 0
+adb shell su 0 date "@$(($(adb shell date +%s | tr -d '\r') + 4 * 86400))" >/dev/null
+adb shell cmd jobscheduler run -f $package 2 >/dev/null; sleep 3
+adb shell dumpsys notification --noredact | grep -q "Hace 4 días que el iPhone no se conecta" || fail "no avisó"
+adb shell cmd statusbar expand-notifications; shot 15-aviso; adb shell cmd statusbar collapse
+adb shell input keyevent HOME; open_app; see "Hace 4 días que el iPhone"; shot 16-sin-contacto
+curl -sf -H "Authorization: Bearer $token" $base/status >/dev/null; sleep 2
+! adb shell dumpsys notification --noredact | grep -q "Hace 4 días que el iPhone" || fail "el aviso no se quitó al volver"
+adb shell settings put global auto_time 1
 
 tap "Apagar$"; see "Recepción apagada"
 sleep 3; ! responds || fail "sigue encendida después de apagarla"

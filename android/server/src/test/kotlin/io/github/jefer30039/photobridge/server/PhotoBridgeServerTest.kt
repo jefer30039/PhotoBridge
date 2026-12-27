@@ -13,7 +13,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import io.ktor.server.testing.testApplication
-import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -113,6 +113,101 @@ class PhotoBridgeServerTest {
         assertEquals(HttpStatusCode.InsufficientStorage, client.upload(token, "k", byteArrayOf(1)).status)
     }
 
+    private suspend fun HttpClient.begin(token: String, key: String, sha: String) =
+        Json.decodeFromString<BeginResponse>(post("/v1/begin") {
+            header("Authorization", "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"key":"$key","sha256":"$sha"}""")
+        }.bodyAsText())
+
+    private suspend fun HttpClient.part(token: String, key: String, whole: ByteArray, from: Int, to: Int, sha: String = sha256Hex(whole)) =
+        put("/v1/files/" + Base64.getUrlEncoder().withoutPadding().encodeToString(key.toByteArray())) {
+            header("Authorization", "Bearer $token")
+            header("X-Sha256", sha)
+            header("X-Filename", "V.MOV")
+            header("X-Offset", from.toString())
+            header("X-Size", whole.size.toString())
+            setBody(whole.copyOfRange(from, to))
+        }
+
+    @Test
+    fun `un archivo por partes sigue donde se quedo`() = run { client ->
+        val token = client.token()
+        val body = ByteArray(900_000) { (it * 7).toByte() }
+        val sha = sha256Hex(body)
+        assertEquals(BeginResponse(stored = false, offset = 0), client.begin(token, "v", sha))
+        assertEquals(HttpStatusCode.Accepted, client.part(token, "v", body, 0, 400_000).status)
+        assertFalse("v" in store.files)
+        // Una parte que no es la que sigue no estropea lo que ya había.
+        assertEquals(HttpStatusCode.RequestedRangeNotSatisfiable, client.part(token, "v", body, 0, 400_000).status)
+        assertEquals(HttpStatusCode.RequestedRangeNotSatisfiable, client.part(token, "v", body, 500_000, 900_000).status)
+        assertEquals(400_000, client.begin(token, "v", sha).offset)
+        assertEquals(HttpStatusCode.Created, client.part(token, "v", body, 400_000, 900_000).status)
+        assertContentEquals(body, store.files.getValue("v"))
+        assertEquals(BeginResponse(stored = true), client.begin(token, "v", sha))
+        assertEquals(0, store.discarded)
+    }
+
+    @Test
+    fun `sigue aunque se cierre la app y descarta si cambio el contenido`() {
+        val body = ByteArray(300_000) { (it * 3).toByte() }
+        var token = ""
+        run { client ->
+            token = client.token()
+            client.part(token, "v", body, 0, 200_000)
+            client.part(token, "w", body, 0, 200_000)
+        }
+        val restarted = PhotoBridgeServer(store, pairing, "id-1", "Tablet")
+        testApplication {
+            application { with(restarted) { module() } }
+            assertEquals(200_000, client.begin(token, "v", sha256Hex(body)).offset)
+            assertEquals(HttpStatusCode.Created, client.part(token, "v", body, 200_000, 300_000).status)
+            assertContentEquals(body, store.files.getValue("v"))
+            assertEquals(0, client.begin(token, "w", "0".repeat(64)).offset)
+            assertEquals(1, store.discarded)
+        }
+    }
+
+    @Test
+    fun `por partes con un hash distinto se descarta`() = run { client ->
+        val token = client.token()
+        val body = ByteArray(10) { it.toByte() }
+        client.part(token, "v", body, 0, 5, sha = "0".repeat(64))
+        assertEquals(HttpStatusCode.Conflict, client.part(token, "v", body, 5, 10, sha = "0".repeat(64)).status)
+        assertFalse("v" in store.files)
+        assertEquals(1, store.discarded)
+    }
+
+    @Test
+    fun `reconoce el mismo contenido con otra clave`() = run { client ->
+        val token = client.token()
+        val body = byteArrayOf(4, 5, 6)
+        client.upload(token, "viejo/1.HEIC", body)
+        assertEquals(BeginResponse(stored = true), client.begin(token, "nuevo/1.HEIC", sha256Hex(body)))
+        assertEquals(emptyList(), store.missing(listOf("nuevo/1.HEIC")))
+        assertEquals(HttpStatusCode.Unauthorized, client.post("/v1/begin").status)
+    }
+
+    @Test
+    fun `demuestra quien es sin decir el token`() = run { client ->
+        val token = client.token()
+        suspend fun hello(nonce: String) = client.post("/v1/hello") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"nonce":"$nonce"}""")
+        }
+        val nonce = "0123456789abcdef0123456789abcdef"
+        val reply = Json.decodeFromString<HelloResponse>(hello(nonce).bodyAsText())
+        assertEquals("id-1", reply.serverId)
+        val expected = javax.crypto.Mac.getInstance("HmacSHA256").apply {
+            init(javax.crypto.spec.SecretKeySpec(sha256Hex(token.toByteArray()).toByteArray(), "HmacSHA256"))
+        }.doFinal(nonce.toByteArray()).toHex()
+        assertEquals(listOf(expected), reply.proofs)
+        // El mismo caso está en las pruebas del iPhone: los dos tienen que calcular lo mismo.
+        val fixed = Pairing(MemoryTokens().apply { add(sha256Hex("token".toByteArray())) })
+        assertEquals(listOf(FIXED_PROOF), fixed.proofs(nonce))
+        assertEquals(HttpStatusCode.BadRequest, hello("corto").status)
+    }
+
     @Test
     fun `avisa cual es la version vigente`() = run { client ->
         val body = """{"keys":["a/L0/001/IMG_1~pb5.HEIC"]}"""
@@ -163,6 +258,8 @@ class PhotoBridgeServerTest {
     }
 }
 
+private const val FIXED_PROOF = "40378cb95d45883a078fe0e296d697ddab74a4c56ea68321922c09b7ab0b903a"
+
 private class MemoryTokens : TokenStore {
     private val all = mutableSetOf<String>()
     override fun hashes(): Set<String> = all
@@ -183,12 +280,37 @@ private class MemoryStore : FileStore {
     override fun freeBytes() = free
     override suspend fun retireOthers(current: List<String>) = 1.also { this.current = current }
     override suspend fun check(keys: List<String>) = keys.mapNotNull { key -> files[key]?.let { CheckedFile(key, it.size.toLong(), receivedAt = 7, present = true) } }
-    override suspend fun create(file: IncomingFile) = object : PendingFile {
-        override val output = ByteArrayOutputStream()
-        override suspend fun commit(size: Long) {
-            files[file.key] = output.toByteArray()
-            names[file.key] = file.filename
+    override suspend fun adopt(key: String, sha256: String): Boolean {
+        files[key] = files.values.firstOrNull { sha256Hex(it) == sha256 } ?: return false
+        return true
+    }
+    override suspend fun resume(key: String, sha256: String): PendingFile? {
+        val file = partials[key] ?: return null
+        if (file.file.sha256 == sha256) return file
+        file.discard()
+        return null
+    }
+    override suspend fun create(file: IncomingFile, resumable: Boolean): PendingFile =
+        Pending(file).also { if (resumable) partials[file.key] = it }
+
+    private val partials = mutableMapOf<String, Pending>()
+
+    private inner class Pending(val file: IncomingFile) : PendingFile {
+        private var bytes = byteArrayOf()
+        override fun append() = object : OutputStream() {
+            override fun write(b: Int) { bytes += b.toByte() }
+            override fun write(b: ByteArray, off: Int, len: Int) { bytes += b.copyOfRange(off, off + len) }
         }
-        override suspend fun discard() { discarded++ }
+        override fun read() = bytes.inputStream()
+        override fun size() = bytes.size.toLong()
+        override suspend fun commit(size: Long) {
+            files[file.key] = bytes
+            names[file.key] = file.filename
+            partials.remove(file.key)
+        }
+        override suspend fun discard() {
+            discarded++
+            partials.remove(file.key)
+        }
     }
 }

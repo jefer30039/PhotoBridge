@@ -10,10 +10,10 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 
-/** Crea archivos en `Pictures/iPhone` (en Android 10, los videos en `Movies/iPhone`). Nadie más los ve hasta [publish]. */
+/** Crea archivos en `Pictures/iPhone` y `Pictures/iPhone Capturas` (en Android 10, los videos en `Movies`). Nadie más los ve hasta [publish]. */
 internal class Gallery(private val resolver: ContentResolver) {
     /** @param uniqueTag se añade al nombre si MediaStore no encuentra uno libre. */
-    fun insert(filename: String, createdAtMillis: Long?, uniqueTag: String): Uri {
+    fun insert(filename: String, createdAtMillis: Long?, uniqueTag: String, album: String = ALBUM): Uri {
         val mime = mimeTypeOf(filename)
         val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
         val (collection, folder) = when {
@@ -24,7 +24,7 @@ internal class Gallery(private val resolver: ContentResolver) {
         fun values(name: String) = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$ALBUM")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$album")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
             createdAtMillis?.let { put(MediaStore.MediaColumns.DATE_TAKEN, it) }
         }
@@ -100,11 +100,14 @@ internal class Gallery(private val resolver: ContentResolver) {
         return if (dot < 0) "${filename}_$tag" else "${filename.substring(0, dot)}_$tag${filename.substring(dot)}"
     }
 
-    private companion object {
+    companion object {
         const val ALBUM = "iPhone"
 
+        /** Aparte, porque Google Fotos deja elegir qué carpetas subir. */
+        const val SCREENSHOTS = "iPhone Capturas"
+
         // Android 10 no admite videos en Pictures.
-        val VIDEO_FOLDER: String =
+        private val VIDEO_FOLDER: String =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.DIRECTORY_PICTURES
             else Environment.DIRECTORY_MOVIES
     }

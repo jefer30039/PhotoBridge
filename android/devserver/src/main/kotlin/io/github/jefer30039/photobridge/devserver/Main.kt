@@ -11,7 +11,7 @@ import io.github.jefer30039.photobridge.server.TokenStore
 import io.github.jefer30039.photobridge.server.assetOf
 import io.github.jefer30039.photobridge.server.editionOf
 import java.io.File
-import java.io.OutputStream
+import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -50,17 +50,28 @@ private class DirectoryStore(private val directory: File) : FileStore {
     override suspend fun count() = known.size
     override fun freeBytes() = directory.usableSpace
 
-    override suspend fun create(file: IncomingFile): PendingFile {
+    // Los cortados se siguen mientras no se cierre: el servidor los recuerda.
+    override suspend fun resume(key: String, sha256: String): PendingFile? = null
+
+    override suspend fun adopt(key: String, sha256: String): Boolean {
+        known[key] = known.values.firstOrNull { it.sha256 == sha256 } ?: return false
+        println("RECONOCIDO $sha256 $key")
+        return true
+    }
+
+    override suspend fun create(file: IncomingFile, resumable: Boolean): PendingFile {
         val temporary = File.createTempFile("incoming", ".part", directory)
         return object : PendingFile {
-            override val output: OutputStream = temporary.outputStream()
+            override fun append() = FileOutputStream(temporary, true)
+            override fun read() = temporary.inputStream()
+            override fun size() = temporary.length()
 
             override suspend fun commit(size: Long) {
                 val target = freeName(file.filename)
                 check(temporary.renameTo(target)) { "no se pudo mover a $target" }
                 file.createdAtMillis?.let(target::setLastModified)
                 known[file.key] = Stored(file.sha256, target)
-                println("RECIBIDO ${target.name} $size ${file.sha256} ${file.key}")
+                println("RECIBIDO ${target.name} $size ${file.sha256} ${file.key}${if (file.isScreenshot) " captura" else ""}${if (resumable) " por partes" else ""}")
             }
 
             override suspend fun discard() {

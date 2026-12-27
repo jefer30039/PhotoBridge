@@ -3,6 +3,8 @@ package io.github.jefer30039.photobridge.server
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +46,15 @@ class Pairing(
     }
 
     fun isValid(token: String): Boolean = sha256Hex(token.toByteArray()) in tokens.hashes()
+
+    /**
+     * Demuestra que esta es la tablet que conoce el token, sin decirlo. Así el iPhone no se lo
+     * entrega a cualquiera que tenga la misma dirección en otra red.
+     */
+    fun proofs(nonce: String): List<String> = tokens.hashes().map { hash ->
+        Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(hash.toByteArray(), "HmacSHA256")) }
+            .doFinal(nonce.toByteArray()).toHex()
+    }
 
     fun revokeAll() = tokens.clear()
 

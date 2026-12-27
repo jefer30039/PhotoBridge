@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
@@ -166,13 +167,113 @@ class EditionsTest {
         assertTrue(kept(*keys).isEmpty())
     }
 
+    @Test
+    fun reconoceLaMismaFotoConOtroIdentificador() = runBlocking {
+        val other = "${UUID.randomUUID()}/L0/001"
+        val uri = receive("$name.JPG", photo)
+        assertFalse(store.adopt("$other/$name.JPG", hash(edited)))
+        assertTrue(store.adopt("$other/$name.JPG", hash(photo)))
+        assertTrue(store.missing(listOf("$other/$name.JPG")).isEmpty())
+        assertEquals(listOf("$other/$name.JPG"), kept("$other/$name.JPG"))
+        assertEquals(listOf(uri), visible())
+
+        // Si se edita una de las dos, el archivo que comparten no se toca.
+        val new = receive("$name~pb5.JPG", edited)
+        assertEquals(0, store.retireOthers(listOf("$asset/$name~pb5.JPG")))
+        assertEquals(setOf(uri, new), visible().toSet())
+        assertEquals(listOf("$other/$name.JPG"), kept("$other/$name.JPG"))
+    }
+
+    @Test
+    fun unaVersionNuevaConElMismoContenidoNoSePierde() = runBlocking {
+        val uri = receive("$name.JPG", photo)
+        assertTrue(store.adopt("$asset/$name~pb5.JPG", hash(photo)))
+        store.retireOthers(listOf("$asset/$name~pb5.JPG"))
+        assertEquals(listOf(uri), visible())
+        assertEquals(1, kept("$asset/$name~pb5.JPG").size)
+    }
+
+    @Test
+    fun reconoceUnaLivePhotoYaUnida() = runBlocking {
+        val other = "${UUID.randomUUID()}/L0/001"
+        receive("$name.JPG", photo)
+        receive("$name.MOV", video)
+        val joined = joined(asset)
+        val keys = arrayOf("$other/$name.JPG", "$other/$name.MOV")
+        assertTrue(store.adopt(keys[0], hash(photo)) && store.adopt(keys[1], hash(video)))
+        assertEquals(keys.toSet(), kept(*keys).toSet())
+        // Al abrir la app no intenta unirla otra vez.
+        joiner.joinEarlier()
+        withTimeout(20_000) { while (dao.livePhoto(other)?.finished != true) delay(50) }
+        assertEquals(keys.toSet(), kept(*keys).toSet())
+        assertEquals(listOf(joined), visible())
+    }
+
+    @Test
+    fun unArchivoAMediasSigueDespuesDeCerrarLaApp() = runBlocking {
+        val key = "$asset/$name.MOV"
+        val half = video.size / 2
+        store.create(IncomingFile(key, "$name.MOV", hash(video), 1_700_000_000_000), resumable = true)
+            .append().use { it.write(video, 0, half) }
+        assertTrue(visible().isEmpty())
+
+        val reopened = MediaStoreFileStore(context, dao, lock)
+        val pending = reopened.resume(key, hash(video))!!
+        assertEquals(half.toLong(), pending.size())
+        assertTrue(pending.read().use { it.readBytes() }.contentEquals(video.copyOf(half)))
+        pending.append().use { it.write(video, half, video.size - half) }
+        pending.commit(video.size.toLong())
+        assertEquals(listOf(key), kept(key))
+        val uri = visible().single()
+        assertTrue(context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }.contentEquals(video))
+        assertNull(dao.partial(key))
+    }
+
+    @Test
+    fun loQueQuedoAMediasDeOtroContenidoSeQuita() = runBlocking {
+        val key = "$asset/$name.MOV"
+        store.create(IncomingFile(key, "$name.MOV", hash(video), null), resumable = true).append().use { it.write(video, 0, 100) }
+        val uri = dao.partial(key)!!.uri.toUri()
+        assertNull(store.resume(key, hash(photo)))
+        assertNull(dao.partial(key))
+        assertNull(gallery.size(uri))
+    }
+
+    @Test
+    fun lasCapturasVanEnSuCarpeta() = runBlocking {
+        val key = "$asset/$name.JPG"
+        val pending = store.create(IncomingFile(key, "$name.JPG", hash(photo), null, isScreenshot = true))
+        pending.append().use { it.write(photo) }
+        pending.commit(photo.size.toLong())
+        assertEquals("Pictures/iPhone Capturas/", folder(visible().single()))
+        receive("$name.JPG", photo, "${asset}9")
+        assertEquals(setOf("Pictures/iPhone Capturas/", "Pictures/iPhone/"), visible().map(::folder).toSet())
+    }
+
+    @Test
+    fun elAvisoDeUnaLivePhotoSinUnirSeVaSiYaNoEstan() = runBlocking {
+        receive("$name.JPG", photo)
+        val broken = receive("$name.MOV", byteArrayOf(1, 2, 3)) // No es un video.
+        withTimeout(20_000) { while (dao.observeJoinProblem().first() == null) delay(50) }
+        gallery.trash(broken)
+        joiner.joinEarlier()
+        withTimeout(20_000) { while (dao.observeJoinProblem().first() != null) delay(50) }
+        assertEquals(1, visible().size)
+    }
+
+    private fun folder(uri: Uri) = context.contentResolver
+        .query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)!!
+        .use { it.moveToFirst(); it.getString(0) }
+
+    private fun hash(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     private suspend fun kept(vararg keys: String) = store.check(keys.toList()).filter { it.present }.map { it.key }
 
     private suspend fun receive(file: String, bytes: ByteArray, of: String = asset): Uri {
-        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val shown = file.replace(Regex("~pb\\d+"), "")
-        val pending = store.create(IncomingFile("$of/$file", shown, hash, 1_700_000_000_000))
-        pending.output.use { it.write(bytes) }
+        val pending = store.create(IncomingFile("$of/$file", shown, hash(bytes), 1_700_000_000_000))
+        pending.append().use { it.write(bytes) }
         pending.commit(bytes.size.toLong())
         return dao.filesOf(of).single { it.key == "$of/$file" }.uri.toUri()
     }

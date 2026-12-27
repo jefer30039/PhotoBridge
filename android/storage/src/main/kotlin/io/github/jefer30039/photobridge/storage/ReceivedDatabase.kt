@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.Flow
  * Lo que ya llegó. La fila se queda aunque el archivo se borre de la tablet: así, liberar espacio
  * después de subirlo a Google Fotos no hace que el iPhone lo vuelva a enviar.
  */
-@Entity(tableName = "received", indices = [Index("receivedAt")])
+@Entity(tableName = "received", indices = [Index("receivedAt"), Index("sha256"), Index("uri")])
 data class ReceivedFile(
     @PrimaryKey val key: String,
     val sha256: String,
@@ -37,8 +37,18 @@ data class LivePhoto(
     /** `null` si no se pudo unir. */
     val uri: String?,
     val problem: String?,
-    /** Ya está unida y los archivos sueltos se quitaron. */
+    /** No queda nada por hacer: está unida y sin los sueltos, o alguien los quitó antes ([uri] es `null`). */
     @ColumnInfo(defaultValue = "0") val finished: Boolean = false,
+)
+
+/** Un archivo grande a medio recibir. Android borra por su cuenta los que pasan una semana así. */
+@Entity(tableName = "partials")
+data class PartialFile(
+    @PrimaryKey val key: String,
+    val sha256: String,
+    val uri: String,
+    val name: String,
+    val createdAt: Long?,
 )
 
 @Dao
@@ -63,6 +73,22 @@ interface ReceivedDao {
 
     @Query("SELECT * FROM received WHERE `key` IN (:keys)")
     suspend fun filesFor(keys: List<String>): List<ReceivedFile>
+
+    @Query("SELECT * FROM received WHERE sha256 = :sha256 ORDER BY receivedAt DESC")
+    suspend fun withContent(sha256: String): List<ReceivedFile>
+
+    /** Más de uno si el mismo archivo se reconoció con otra clave. */
+    @Query("SELECT * FROM received WHERE uri = :uri")
+    suspend fun withUri(uri: String): List<ReceivedFile>
+
+    @Query("SELECT * FROM partials WHERE `key` = :key")
+    suspend fun partial(key: String): PartialFile?
+
+    @Upsert
+    suspend fun save(partial: PartialFile)
+
+    @Query("DELETE FROM partials WHERE `key` = :key")
+    suspend fun forgetPartial(key: String)
 
     /** Por rango y no con LIKE, que recorrería la tabla entera. «0» es el carácter que sigue a «/». */
     @Query("SELECT * FROM received WHERE `key` > :asset || '/' AND `key` < :asset || '0'")
@@ -106,9 +132,9 @@ interface ReceivedDao {
 }
 
 @Database(
-    entities = [ReceivedFile::class, LivePhoto::class],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    entities = [ReceivedFile::class, LivePhoto::class, PartialFile::class],
+    version = 4,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class ReceivedDatabase : RoomDatabase() {
     abstract fun received(): ReceivedDao
